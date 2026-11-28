@@ -1,19 +1,26 @@
 // Voice effects grown from the body's emitters. Every style is nearly transparent close to the
 // body and strongest at its outer edge (the opposite of the shadow, which fades outward).
+// All colours come from the shared palette (palette.js).
 
 export const STYLES = [
+  ['urchin', 'Spikes · neon urchin'],
+  ['puff', 'Spikes · soft puffs'],
+  ['crystal', 'Spikes · glass crystal'],
+  ['shards', 'Spikes · painted shards'],
   ['bars', 'Spectrum bars'],
   ['wire', 'Wireframe membrane'],
-  ['strands', 'Flowing strands'],
-  ['glass', 'Liquid glass'],
   ['rings', 'Neon rings'],
 ];
+// how much bloom each style gets
+export const STYLE_GLOW = { urchin: 0.85, puff: 0.35, crystal: 0.6, shards: 0.25, bars: 0.75, wire: 0.75, rings: 0.75 };
 
 const NB = 6; // alpha buckets (inner → outer)
 const bucketAlpha = b => 0.04 + 0.86 * Math.pow((b + 1) / NB, 1.3);
 const newBuckets = () => Array.from({ length: NB }, () => new Path2D());
 const bk = f => Math.min(NB - 1, Math.max(0, Math.floor(f * NB)));
 const noise = (a, b) => Math.sin(a * 1.7 + Math.sin(b * 1.3 + a * 0.7) * 2.1) * 0.5 + 0.5;
+const sm = (a, b, x) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
+function rng(seed) { let x = seed; return () => (x = (x * 16807) % 2147483647) / 2147483647; }
 
 // How far each emitter reaches, from the voice state.
 export function emitterAmp(p, V, set, t, hist) {
@@ -32,17 +39,92 @@ export function emitterAmp(p, V, set, t, hist) {
   return A;
 }
 
-export function drawStyle(ctx, style, E, amps, V, t, S, an) {
+// ctx: target; E: emitters; amps: smoothed reach per emitter; pal: palette;
+// lean: {x,y} motion of the body (spikes stream back from the direction of travel); bright: light background
+export function drawStyle(ctx, style, E, amps, V, t, S, an, pal, lean, bright) {
   const off = (6 + 10 * V.modes.mumble) * S;
   const unit = 95 * S;
-  if (style === 'bars') return bars(ctx, E, amps, off, unit, S);
-  if (style === 'wire') return wire(ctx, E, amps, off, unit, S, t);
-  if (style === 'strands') return strands(ctx, E, amps, off, unit, S, t, V);
-  if (style === 'glass') return glass(ctx, E, amps, off, unit, S, t, V);
-  if (style === 'rings') return rings(ctx, E, amps, off, unit, S, t, V, an);
+  if (FLAV[style]) return spikes(ctx, FLAV[style], E, amps, off, unit, S, t, V, pal, lean, bright);
+  if (style === 'bars') return bars(ctx, E, amps, off, unit, S, pal);
+  if (style === 'wire') return wire(ctx, E, amps, off, unit, S, t, pal);
+  if (style === 'rings') return rings(ctx, E, amps, off, unit, S, t, V, an, pal);
 }
 
-function bars(ctx, E, amps, off, unit, S) {
+// ---------- spikes ----------
+// Each emitter owns a fixed set of needles with their own angle, length and threshold. Quiet voices
+// show only the first needle; louder voices let more through, so the figure gets denser and
+// spikier as intensity rises. Needles are straight and stiff: they grow and shrink, never wriggle.
+const R = rng(911);
+const NEED = Array.from({ length: 512 }, () => Array.from({ length: 6 }, (_, k) => ({
+  j: R() * 2 - 1, lf: 0.45 + Math.pow(R(), 1.6) * 1.1, w: 0.5 + R(), th: k === 0 ? 0 : R() * 0.7, g: Math.floor(R() * 3), ink: R() < 0.14,
+})));
+
+const FLAV = {
+  urchin: { n: 4, len: 1.35, w: 4.2, jit: 0.35, alpha: 1, shim: 6, add: true, grads: [[1, 2], [3, 4]] },
+  puff: { n: 6, len: 1.05, w: 1.7, jit: 0.6, alpha: 0.6, shim: 3, blur: 1.4, grads: [[2, 4], [3, 4]] },
+  crystal: { n: 2, len: 1.25, w: 9, jit: 0.25, alpha: 0.7, shim: 2, facet: true, grads: [[1, 3], [2, 4]] },
+  shards: { n: 3, len: 1.6, w: 7, jit: 0.7, alpha: 0.9, shim: 1.5, ink: true, grads: [[1, 2], [2, 3], [3, 4]] },
+};
+
+// One tapered blade as nested layers: layer k runs from k/SB of the way out to the tip, so layers
+// pile up towards the tip. That gives a smooth fade from clear (body) to solid (tip) with no seams.
+// side: 0 whole, 1 / -1 one half (crystal facets).
+const SB = 8;
+const target = f => 0.03 + 0.87 * Math.pow(f, 1.3);
+const LAYER_A = Array.from({ length: SB }, (_, k) => 1 - (1 - target((k + 1) / SB)) / (1 - (k ? target(k / SB) : 0)));
+const newLayers = () => Array.from({ length: SB }, () => new Path2D());
+function blade(B, x, y, dx, dy, r0, L, w, side) {
+  const px = -dy, py = dx, wl = side === 1 ? 0 : 1, wr = side === -1 ? 0 : 1;
+  const tx = x + dx * (r0 + L), ty = y + dy * (r0 + L);
+  for (let k = 0; k < SB; k++) {
+    const f0 = k / SB, d0 = r0 + L * f0, w0 = w * (1 - f0), ax = x + dx * d0, ay = y + dy * d0, b = B[k];
+    b.moveTo(ax + px * w0 * wl, ay + py * w0 * wl); b.lineTo(tx, ty); b.lineTo(ax - px * w0 * wr, ay - py * w0 * wr); b.closePath();
+  }
+}
+
+function fillLayers(ctx, B, gr, alpha) {
+  B.forEach((path, k) => { ctx.fillStyle = `rgba(${gr[Math.round(k / (SB - 1) * (gr.length - 1))]},${LAYER_A[k] * alpha})`; ctx.fill(path); });
+}
+
+function spikes(ctx, F, E, amps, off, unit, S, t, V, pal, lean, bright) {
+  const G = F.grads.map(() => newLayers());
+  const dark = F.facet ? newLayers() : null, spine = F.facet ? newBuckets() : null, ink = F.ink ? newLayers() : null;
+  const lm = Math.hypot(lean.x, lean.y), wh = V.modes.whisper;
+  for (let i = 0; i < E.length; i++) {
+    const p = E[i], a = amps[i]; if (a < 0.02) continue;
+    const ns = NEED[i % NEED.length], base = Math.atan2(p.ny, p.nx);
+    for (let k = 0; k < F.n; k++) {
+      const nd = ns[k], vis = sm(nd.th, nd.th + 0.2, a); if (vis <= 0) continue;
+      // whispers: long extremities that sway slowly, like a held breath
+      const sway = wh * p.ext * 0.22 * Math.sin(t * 0.6 + i * 0.3 + k);
+      let dx = Math.cos(base + nd.j * F.jit + sway), dy = Math.sin(base + nd.j * F.jit + sway);
+      // motion: spikes facing the way of travel shorten, the ones behind stream out and lean back
+      const facing = lm > 0 ? -(dx * lean.x + dy * lean.y) / lm : 0;
+      const stretch = Math.min(2.2, Math.max(0.3, 1 - facing * lm * 1.3));
+      dx += lean.x * 0.8; dy += lean.y * 0.8; const dl = Math.hypot(dx, dy) || 1; dx /= dl; dy /= dl;
+      const L = unit * (a / (1 + 0.6 * a)) * 1.3 * F.len * nd.lf * vis * stretch * (0.9 + 0.1 * noise(t * F.shim, i * 3 + k));
+      if (L < 2) continue;
+      const w = F.w * nd.w * S * (0.6 + 0.4 * Math.min(1, a));
+      if (F.ink && nd.ink) { blade(ink, p.x, p.y, dx, dy, off, L * 1.15, w * 0.8, 0); continue; }
+      const g = G[nd.g % G.length];
+      if (F.facet) {
+        blade(g, p.x, p.y, dx, dy, off, L, w, 1); blade(dark, p.x, p.y, dx, dy, off, L, w, -1);
+        for (let b = 0; b < NB; b++) { spine[b].moveTo(p.x + dx * (off + L * b / NB), p.y + dy * (off + L * b / NB)); spine[b].lineTo(p.x + dx * (off + L * (b + 1) / NB), p.y + dy * (off + L * (b + 1) / NB)); }
+      } else blade(g, p.x, p.y, dx, dy, off, L, w, 0);
+    }
+  }
+  ctx.globalCompositeOperation = F.add && !bright ? 'lighter' : 'source-over';
+  if (F.blur) ctx.filter = `blur(${(F.blur * S).toFixed(2)}px)`;
+  G.forEach((B, gi) => fillLayers(ctx, B, pal.grad(...F.grads[gi]), F.alpha));
+  ctx.filter = 'none';
+  if (dark) fillLayers(ctx, dark, pal.grad(0, 1), 0.75);
+  if (spine) { ctx.lineWidth = 1 * S + 0.3; spine.forEach((path, b) => { ctx.strokeStyle = `rgba(${pal.str(4)},${bucketAlpha(b) * 0.8})`; ctx.stroke(path); }); }
+  if (ink) fillLayers(ctx, ink, pal.grad(0, 0), 0.85);
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// ---------- other styles ----------
+function bars(ctx, E, amps, off, unit, S, pal) {
   const B = newBuckets(), step = 6 * S, dash = 3.6 * S;
   for (let i = 0; i < E.length; i++) {
     const p = E[i], L = amps[i] * unit; if (L < 2) continue;
@@ -52,18 +134,18 @@ function bars(ctx, E, amps, off, unit, S) {
       b.moveTo(p.x + p.nx * d0, p.y + p.ny * d0); b.lineTo(p.x + p.nx * d1, p.y + p.ny * d1);
     }
   }
+  const gr = pal.grad(2, 4);
   ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'butt'; ctx.lineWidth = 3.2 * S;
-  B.forEach((path, b) => { ctx.strokeStyle = `rgba(105,185,255,${bucketAlpha(b)})`; ctx.stroke(path); });
+  B.forEach((path, b) => { ctx.strokeStyle = `rgba(${gr[b]},${bucketAlpha(b)})`; ctx.stroke(path); });
 }
 
-function wire(ctx, E, amps, off, unit, S, t) {
+function wire(ctx, E, amps, off, unit, S, t, pal) {
   const K = 5, B = newBuckets(), P = [];
   for (let i = 0; i < E.length; i++) {
     const p = E[i], L = amps[i] * unit * 0.9, row = [];
     for (let k = 0; k <= K; k++) {
       const f = k / K, d = off + f * L * (0.7 + 0.3 * noise(t * 2 + k, i * 0.7));
-      const tw = Math.sin(t * 1.5 + i * 0.6 + k) * 4 * S * f;
-      row.push([p.x + p.nx * d - p.ny * tw, p.y + p.ny * d + p.nx * tw]);
+      row.push([p.x + p.nx * d, p.y + p.ny * d]);
     }
     P.push(row);
   }
@@ -76,55 +158,16 @@ function wire(ctx, E, amps, off, unit, S, t) {
       if (nxt >= 0) { const c = P[nxt][k]; b.moveTo(a[0], a[1]); b.lineTo(c[0], c[1]); if (k < K) { const d = P[nxt][k + 1]; b.moveTo(a[0], a[1]); b.lineTo(d[0], d[1]); } }
     }
   }
+  const gr = pal.grad(3, 4);
   ctx.globalCompositeOperation = 'lighter'; ctx.lineWidth = 1 * S + 0.4;
-  B.forEach((path, b) => { ctx.strokeStyle = `rgba(150,240,255,${bucketAlpha(b) * 0.9})`; ctx.stroke(path); });
+  B.forEach((path, b) => { ctx.strokeStyle = `rgba(${gr[b]},${bucketAlpha(b) * 0.9})`; ctx.stroke(path); });
 }
 
-const STRAND_COLS = ['156,195,107', '214,194,122', '231,166,200', '184,216,200', '199,162,106'];
-function strands(ctx, E, amps, off, unit, S, t, V) {
-  const C = STRAND_COLS.map(() => newBuckets()), N = 12;
-  for (let i = 0; i < E.length; i++) {
-    const p = E[i], L = amps[i] * unit * 1.5; if (L < 3) continue;
-    for (let s = 0; s < 2; s++) {
-      let x = p.x + p.nx * off, y = p.y + p.ny * off, ang = Math.atan2(p.ny, p.nx) + (s - 0.5) * 0.3;
-      const B = C[(i + s * 2) % C.length], stepL = L / N;
-      for (let k = 0; k < N; k++) {
-        ang += Math.sin(t * 0.8 + i * 0.37 + k * 0.45 + s * 2) * 0.22;
-        const nx = x + Math.cos(ang) * stepL, ny = y + Math.sin(ang) * stepL;
-        const b = B[bk(k / N)]; b.moveTo(x, y); b.lineTo(nx, ny); x = nx; y = ny;
-      }
-    }
-  }
-  ctx.globalCompositeOperation = 'source-over'; ctx.lineCap = 'round'; ctx.lineWidth = 1.3 * S + 0.3;
-  C.forEach((B, c) => B.forEach((path, b) => { ctx.strokeStyle = `rgba(${STRAND_COLS[c]},${bucketAlpha(b)})`; ctx.stroke(path); }));
-}
-
-function glass(ctx, E, amps, off, unit, S, t) {
-  const tube = newBuckets(), clear = newBuckets(), hi = newBuckets(), N = 10;
-  for (let i = 0; i < E.length; i += 2) {
-    const p = E[i], L = amps[i] * unit * 1.4; if (L < 4) continue;
-    let x = p.x + p.nx * off, y = p.y + p.ny * off, ang = Math.atan2(p.ny, p.nx);
-    const T = (i / 2) % 3 === 0 ? clear : tube, stepL = L / N;
-    for (let k = 0; k < N; k++) {
-      ang += Math.sin(t * 0.6 + i * 0.5 + k * 0.6) * 0.38;
-      const nx = x + Math.cos(ang) * stepL, ny = y + Math.sin(ang) * stepL, b = bk(k / N);
-      T[b].moveTo(x, y); T[b].lineTo(nx, ny);
-      const ox = -Math.sin(ang) * 3 * S, oy = Math.cos(ang) * 3 * S;
-      hi[b].moveTo(x + ox, y + oy); hi[b].lineTo(nx + ox, ny + oy);
-      x = nx; y = ny;
-    }
-  }
-  ctx.globalCompositeOperation = 'source-over'; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  ctx.lineWidth = 11 * S; tube.forEach((path, b) => { ctx.strokeStyle = `rgba(150,70,235,${bucketAlpha(b) * 0.55})`; ctx.stroke(path); });
-  ctx.lineWidth = 9 * S; clear.forEach((path, b) => { ctx.strokeStyle = `rgba(215,222,245,${bucketAlpha(b) * 0.35})`; ctx.stroke(path); });
-  ctx.lineWidth = 2 * S; hi.forEach((path, b) => { ctx.strokeStyle = `rgba(255,255,255,${bucketAlpha(b) * 0.75})`; ctx.stroke(path); });
-}
-
-function rings(ctx, E, amps, off, unit, S, t, V, an) {
+function rings(ctx, E, amps, off, unit, S, t, V, an, pal) {
   const reg = { core: 0, head: 0, arm: 0, leg: 0 }, cnt = { core: 0, head: 0, arm: 0, leg: 0 };
   for (let i = 0; i < E.length; i++) { reg[E[i].region] += amps[i]; cnt[E[i].region]++; }
   for (const k in reg) reg[k] /= cnt[k] || 1;
-  const cols = ['80,235,255', '255,70,220', '255,150,60'];
+  const cols = [pal.str(3), pal.str(2), pal.str(4)];
   ctx.globalCompositeOperation = 'lighter'; ctx.lineWidth = 2 * S;
   const W = V.wave, ring = (cx, cy, R, amp, col, a, ph) => {
     ctx.strokeStyle = `rgba(${col},${a})`; ctx.beginPath();
@@ -146,7 +189,6 @@ function rings(ctx, E, amps, off, unit, S, t, V, an) {
     const A = reg.head;
     ring(an.head.x, an.head.y, 48 * S + off + j * 16 * S + A * 30 * S * (j + 1) / 2, A * (0.5 + j * 0.3), cols[(j + 1) % 2], bucketAlpha(Math.min(NB - 1, 2 + j)) * Math.min(1, 0.2 + A), j * 29);
   }
-  // waveform lines flowing out sideways from head, chest and hips
   const lines = [[an.head, reg.head, 0], [an.chest, reg.core, 1], [an.pelvis, (reg.leg + reg.core) / 2, 2]];
   for (const [p, A, ci] of lines) {
     if (A < 0.03) continue;
@@ -165,19 +207,19 @@ function rings(ctx, E, amps, off, unit, S, t, V, an) {
   }
 }
 
-// Swearing: sharp spikes, a gut reaction. Strongest at the tips.
-export function drawSpikes(ctx, sp, origin, S, t) {
+// Swearing: a sudden burst of long spikes, a gut reaction. Strongest at the tips.
+export function drawSpikes(ctx, sp, origin, S, t, pal) {
   if (sp.k <= 0.01) return;
-  const k = sp.k, grow = Math.min(1, (1 - k) * 6 + 0.25);
+  const k = sp.k, grow = Math.min(1, (1 - k) * 6 + 0.25), tipA = pal.grad(2, 4);
   ctx.globalCompositeOperation = 'source-over';
   for (let i = 0; i < sp.rays.length; i++) {
-    const r = sp.rays[i], a = r.a + Math.sin(t * 3 + i) * 0.02;
+    const r = sp.rays[i], a = r.a;
     const r0 = 18 * S, L = r0 + r.len * S * grow * (0.6 + 0.4 * k), w = r.w * S;
     const c = Math.cos(a), s = Math.sin(a), px = -s, py = c;
     const mx = origin.x + c * (r0 + (L - r0) * 0.45), my = origin.y + s * (r0 + (L - r0) * 0.45);
-    ctx.fillStyle = `rgba(255,235,220,${0.12 * k})`;
+    ctx.fillStyle = `rgba(${pal.str(4)},${0.12 * k})`;
     ctx.beginPath(); ctx.moveTo(origin.x + c * r0 + px * w, origin.y + s * r0 + py * w); ctx.lineTo(mx + px * w * 0.6, my + py * w * 0.6); ctx.lineTo(mx - px * w * 0.6, my - py * w * 0.6); ctx.lineTo(origin.x + c * r0 - px * w, origin.y + s * r0 - py * w); ctx.fill();
-    ctx.fillStyle = `rgba(255,${90 + r.h * 120},${70 + r.h * 60},${0.85 * k})`;
+    ctx.fillStyle = `rgba(${tipA[Math.floor(r.h * 5.99)]},${0.85 * k})`;
     ctx.beginPath(); ctx.moveTo(mx + px * w * 0.6, my + py * w * 0.6); ctx.lineTo(origin.x + c * L, origin.y + s * L); ctx.lineTo(mx - px * w * 0.6, my - py * w * 0.6); ctx.fill();
   }
 }
@@ -192,18 +234,18 @@ export const SEEDS = [['cluster', 'Breathing cluster'], ['nucleus', 'Pulsing nuc
 const heartbeat = t => { const f = (t * 1.15) % 1; return Math.exp(-(((f - 0.08) / 0.035) ** 2)) + 0.6 * Math.exp(-(((f - 0.24) / 0.035) ** 2)); };
 const SEED_PTS = Array.from({ length: 90 }, (_, i) => ({ a: Math.random() * Math.PI * 2, r: Math.sqrt(Math.random()), ph: Math.random() * 6.28, s: 0.6 + Math.random() * 1.6 }));
 
-export function drawSeed(ctx, kind, x, y, alpha, t, V, rgb) {
+export function drawSeed(ctx, kind, x, y, alpha, t, V, rgb, accent = rgb) {
   if (alpha <= 0.01) return;
   const hb = heartbeat(t), R = 46 * (1 + 0.07 * hb + 0.15 * V.e);
   ctx.save(); ctx.translate(x, y); ctx.globalCompositeOperation = 'source-over';
   const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, R * 2.6);
-  glow.addColorStop(0, `rgba(${rgb},${0.28 * alpha})`); glow.addColorStop(1, `rgba(${rgb},0)`);
+  glow.addColorStop(0, `rgba(${accent},${0.28 * alpha})`); glow.addColorStop(1, `rgba(${accent},0)`);
   ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(0, 0, R * 2.6, 0, 7); ctx.fill();
   if (kind === 'nucleus') {
     const g = ctx.createRadialGradient(0, 0, 0, 0, 0, R);
     g.addColorStop(0, `rgba(${rgb},${0.75 * alpha})`); g.addColorStop(0.6, `rgba(${rgb},${0.35 * alpha})`); g.addColorStop(1, `rgba(${rgb},0)`);
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, R, 0, 7); ctx.fill();
-    ctx.strokeStyle = `rgba(${rgb},${0.35 * alpha * (0.5 + hb * 0.5)})`; ctx.lineWidth = 1.5;
+    ctx.strokeStyle = `rgba(${accent},${0.35 * alpha * (0.5 + hb * 0.5)})`; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.arc(0, 0, R * (1.3 + hb * 0.15), 0, 7); ctx.stroke();
   } else if (kind === 'spiral') {
     ctx.lineCap = 'round';

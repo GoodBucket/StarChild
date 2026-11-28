@@ -1,7 +1,8 @@
 import { BACKGROUNDS, buildBackgrounds } from './backgrounds.js';
 import { MicVoice, DemoVoice, MODES } from './voice.js';
 import { SimFigure, anchors, transformJoints, drawBody, buildEmitters } from './person.js';
-import { STYLES, SEEDS, emitterAmp, drawStyle, drawSpikes, newSpikes, drawSeed } from './effects.js';
+import { STYLES, STYLE_GLOW, SEEDS, emitterAmp, drawStyle, drawSpikes, newSpikes, drawSeed } from './effects.js';
+import { PALETTES, getPalette } from './palette.js';
 import { WebcamBody } from './webcam.js';
 import { Words } from './speech.js';
 import { Feedback } from './feedback.js';
@@ -15,17 +16,23 @@ const smooth = x => x * x * (3 - 2 * x);
 
 // ---------- settings ----------
 const DEFAULTS = {
-  bg: 'bristol', mood: 'light', style: 'strands', source: 'sim', pulse: 'pitch', shadow: 'auto', seed: 'cluster',
+  bg: 'bristol', mood: 'light', style: 'urchin', palette: 'scene', follow: 2.5, sceneMove: 2, echo: 1,
+  source: 'sim', pulse: 'pitch', shadow: 'auto', seed: 'cluster',
   beat: 'freeze', swearFrom: 'voice', shrinkDelay: 4, shrinkDur: 15, words: true, shareSpeech: true,
   swears: 'fuck, fucking, fucker, fucked, shit, shitty, bollocks, bastard, bloody, damn, crap, piss, pissed, arse, arsehole, wanker, twat, bugger, sod, hell',
 };
-const set = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('storycraft.v2') || '{}'));
-const save = () => localStorage.setItem('storycraft.v2', JSON.stringify(set));
+const set = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('starchild.v1') || '{}'));
+if (!STYLES.some(s => s[0] === set.style)) set.style = DEFAULTS.style;
+const save = () => localStorage.setItem('starchild.v1', JSON.stringify(set));
 
 const FIELDS = [
   { k: 'bg', label: 'Background', opts: BACKGROUNDS.map(b => [b.key, b.name]) },
+  { k: 'sceneMove', label: 'Scene movement (the curator\'s choice: from a faint breeze to a windy, moving scene)', range: [0, 10, 0.5], unit: '' },
+  { k: 'follow', label: 'Background follows the storyteller', range: [0, 6, 0.1], unit: '×' },
   { k: 'mood', label: 'Background mood', opts: [['light', 'Light-hearted: background stays put'], ['story', 'The background tells the story too']] },
   { k: 'style', label: 'Voice style', opts: STYLES },
+  { k: 'palette', label: 'Colour palette (everything on screen)', opts: PALETTES },
+  { k: 'echo', label: 'Echo trail behind the storyteller', range: [0, 2, 0.1], unit: '×' },
   { k: 'source', label: 'Person', opts: [['sim', 'Simulated figure (your mouse moves them)'], ['webcam', 'Webcam outline (live body tracking)']] },
   { k: 'pulse', label: 'Limb pulse while talking', opts: [['pitch', 'By pitch range (low legs, high head)'], ['syllable', 'Together, with syllables'], ['ripple', 'Ripple out through the body']] },
   { k: 'shadow', label: 'Shadow tone', opts: [['auto', 'Auto: contrast with the background'], ['dark', 'Dark shadow'], ['light', 'Luminous mist']] },
@@ -81,6 +88,16 @@ const haloCv = mk(640, 360), hctx = haloCv.getContext('2d');
 const fxCv = mk(1280, 720), fctx = fxCv.getContext('2d');
 const glowCv = mk(640, 360), gctx = glowCv.getContext('2d');
 const echoCv = mk(1280, 720), ectx = echoCv.getContext('2d');
+const personCv = mk(1280, 720), pctx = personCv.getContext('2d'); // the composed shadow, before it goes on stage
+const pSmall = mk(640, 360), psctx = pSmall.getContext('2d');      // half-size copies for the echo trail
+const fSmall = mk(640, 360), fsctx = fSmall.getContext('2d');
+const trail = [];                                                   // recent body positions {t, x, y}
+let vel = { x: 0, y: 0 }, prevChest = null, trailSpan = 0.4;
+const ECHOES = 6;
+function trailAt(time) {
+  for (let i = trail.length - 1; i >= 0; i--) if (trail[i].t <= time) return trail[i];
+  return trail[0];
+}
 
 const bgs = buildBackgrounds($('#bg'));
 const showBg = () => { for (const k in bgs) bgs[k].el.classList.toggle('on', k === set.bg); updateBar(); };
@@ -198,9 +215,21 @@ function frame(now) {
   // background
   const bg = bgs[set.bg];
   const px = clamp(an.chest.x / 640 - 1, -1, 1), py = fig === sim ? my : clamp((fig.scale - 1) * 2, -1, 1);
+  // The scene is always alive: a slow breeze through every layer (nearer layers sway more, and in
+  // natural scenes their tops lean like grass), plus a slow sigh that swells the whole scene.
+  // "Scene movement" (the curator's slider) turns this from a faint breeze into a moving scene.
+  // On top: the storyteller's position. Side to side is strong; forward and back is a gentler zoom.
+  const live = 0.3 + set.sceneMove * 0.4, F = set.follow;
+  const sigh = Math.sin(t * Math.PI * 2 / 7.5);
+  const gust = 0.6 * Math.sin(t * 0.23) + 0.4 * Math.sin(t * 0.37 + 1.3);
   for (const l of bg.layers) {
-    const sc = 1 + py * l.d * 0.04;
-    l.g.setAttribute('transform', `translate(${(-px * l.d * bg.k).toFixed(2)} ${(-py * l.d * bg.k * 0.15).toFixed(2)}) translate(${bg.cx} ${bg.by}) scale(${sc.toFixed(4)}) translate(${-bg.cx} ${-bg.by})`);
+    const breeze = (0.6 * Math.sin(t * 0.5 + l.ph) + gust) * live;
+    let dx = -px * l.d * bg.k * F + breeze * l.d * bg.k * 0.12;
+    if (l.drift) dx += Math.sin(t * 0.05 + l.ph) * live * bg.k * 0.5;
+    const dy = -py * l.d * bg.k * 0.08 * F + Math.sin(t * 0.4 + l.ph) * live * l.d * bg.k * 0.02;
+    const sc = (1 + py * l.d * 0.025 * F) * (1 + sigh * 0.004 * live * (0.3 + l.d));
+    const sk = bg.organic ? (0.4 * Math.sin(t * 0.8 + l.ph) + 0.6 * gust) * live * l.d * 0.6 : 0;
+    l.g.setAttribute('transform', `translate(${dx.toFixed(2)} ${dy.toFixed(2)}) translate(${bg.cx} ${bg.by}) scale(${sc.toFixed(4)}) skewX(${sk.toFixed(3)}) translate(${-bg.cx} ${-bg.by})`);
   }
   riseT -= dt; rise += ((riseT > 0 ? 1 : 0) - rise) * Math.min(1, dt * (riseT > 0 ? 0.9 : 0.35));
   if (set.bg === 'bristol') document.querySelectorAll('#bal .bl').forEach((g, i) => g.setAttribute('transform', `translate(0 ${(-rise * (40 + i * 10) + Math.sin(t * 0.8 + i * 2) * 2).toFixed(1)})`));
@@ -212,13 +241,25 @@ function frame(now) {
   } else bg.el.style.filter = '';
 
   // ---- draw ----
-  ctx.clearRect(0, 0, 1280, 720);
+  ctx.clearRect(0, 0, 1280, 720); pctx.clearRect(0, 0, 1280, 720);
+  const pal = getPalette(set.palette, set.bg);
   const dark = set.shadow === 'dark' || (set.shadow === 'auto' && bg.bright);
-  const rgb = dark ? '12,14,28' : '222,230,255', col = `rgb(${rgb})`;
+  const rgb = dark ? pal.dark : pal.light, col = `rgb(${rgb})`;
+
+  // body motion: drives the echo trail and makes spikes stream back from the direction of travel
+  if (prevChest && dt > 0) {
+    const k = Math.min(1, dt * 5);
+    vel.x += ((an.chest.x - prevChest.x) / dt - vel.x) * k; vel.y += ((an.chest.y - prevChest.y) / dt - vel.y) * k;
+  }
+  prevChest = { x: an.chest.x, y: an.chest.y };
+  const lean = { x: clamp(-vel.x / 900, -0.8, 0.8), y: clamp(-vel.y / 900, -0.8, 0.8) };
+  trail.push({ t, x: an.chest.x, y: an.chest.y }); while (trail.length && trail[0].t < t - 3) trail.shift();
+  // a faint echo when quiet, a longer one while speaking
+  trailSpan += ((0.35 + 1.3 * (1 - m.silent)) - trailSpan) * Math.min(1, dt * 1.2);
 
   // the seed (silence / empty stage)
   const seedPos = present ? an.chest : { x: 640, y: 470 };
-  drawSeed(ctx, set.seed, seedPos.x, seedPos.y, Math.pow(1 - vis, 0.8), t, V, rgb);
+  drawSeed(ctx, set.seed, seedPos.x, seedPos.y, Math.pow(1 - vis, 0.8), t, V, rgb, pal.str(dark ? 2 : 3));
 
   // the person: a soft shadow, solid core fading to nothing at the edges
   if (present && vis > 0.01) {
@@ -230,10 +271,10 @@ function frame(now) {
       c.filter = 'none'; c.setTransform(1, 0, 0, 1, 0, 0);
       c.globalCompositeOperation = 'source-in'; c.fillStyle = col; c.fillRect(0, 0, 640, 360); c.globalCompositeOperation = 'source-over';
     }
-    ctx.globalAlpha = P.shell * 0.45 * vis; ctx.drawImage(haloCv, 0, 0, 1280, 720);
-    ctx.globalAlpha = P.shell * 0.7 * vis; ctx.drawImage(shellCv, 0, 0, 1280, 720);
-    ctx.globalAlpha = coreA * vis; ctx.drawImage(coreCv, 0, 0, 1280, 720);
-    ctx.globalAlpha = 1;
+    pctx.globalAlpha = P.shell * 0.45 * vis; pctx.drawImage(haloCv, 0, 0, 1280, 720);
+    pctx.globalAlpha = P.shell * 0.7 * vis; pctx.drawImage(shellCv, 0, 0, 1280, 720);
+    pctx.globalAlpha = coreA * vis; pctx.drawImage(coreCv, 0, 0, 1280, 720);
+    pctx.globalAlpha = 1;
   }
 
   // voice effects
@@ -248,7 +289,7 @@ function frame(now) {
       const a = emitterAmp(E[i], V, set, effT, hist) * vis;
       ampS[i] += (a - ampS[i]) * Math.min(1, dt * (a > ampS[i] ? 16 : 4.5));
     }
-    drawStyle(fctx, set.style, E, ampS, V, effT, S2, an);
+    drawStyle(fctx, set.style, E, ampS, V, effT, S2, an, pal, lean, bg.bright);
   }
   // swearing spikes
   if (spikes.k > 0) {
@@ -258,15 +299,32 @@ function frame(now) {
       const reg = { head: 0, core: 0, leg: 0, arm: 0 }; E.forEach((p, i) => reg[p.region] += ampS[i]);
       o = reg.head > reg.core * 0.6 ? an.head : reg.leg > reg.core ? an.pelvis : an.chest;
     }
-    drawSpikes(fctx, spikes, o, Math.max(0.6, S2), t);
+    drawSpikes(fctx, spikes, o, Math.max(0.6, S2), t, pal);
     spikes.k -= dt / 1.4;
   }
-  fctx.globalCompositeOperation = 'source-over';
-
-  ctx.drawImage(fxCv, 0, 0);
+  // bloom, added into the effects layer so the echo carries it too
   gctx.clearRect(0, 0, 640, 360); gctx.filter = 'blur(5px)'; gctx.drawImage(fxCv, 0, 0, 640, 360); gctx.filter = 'none';
-  ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = ['strands', 'glass'].includes(set.style) ? 0.25 : 0.75;
-  ctx.drawImage(glowCv, 0, 0, 1280, 720);
+  fctx.globalCompositeOperation = 'lighter'; fctx.globalAlpha = (STYLE_GLOW[set.style] ?? 0.6) * (bg.bright ? 0.45 : 1);
+  fctx.drawImage(glowCv, 0, 0, 1280, 720);
+  fctx.globalAlpha = 1; fctx.globalCompositeOperation = 'source-over';
+
+  // echo trail: faded copies at where the person was. The voice's echo reaches further back than
+  // the body's, so the two read as one thing leaving a wake.
+  if (set.echo > 0 && present && vis > 0.01) {
+    psctx.clearRect(0, 0, 640, 360); psctx.drawImage(personCv, 0, 0, 640, 360);
+    fsctx.clearRect(0, 0, 640, 360); fsctx.drawImage(fxCv, 0, 0, 640, 360);
+    for (let j = ECHOES; j >= 1; j--) {
+      const f = j / ECHOES, fade = Math.pow(1 - f * 0.85, 1.6) * 0.55 * set.echo;
+      for (const [src, span, a] of [[pSmall, trailSpan * 0.55, 0.7], [fSmall, trailSpan, 1]]) {
+        const p = trailAt(t - span * f), ox = p.x - an.chest.x, oy = p.y - an.chest.y, d = Math.hypot(ox, oy);
+        if (d < 4) continue;
+        ctx.globalAlpha = clamp(fade * a * Math.min(1, d / 40)); ctx.drawImage(src, ox, oy, 1280, 720);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+  ctx.drawImage(personCv, 0, 0);
+  ctx.drawImage(fxCv, 0, 0);
   if (echoA > 0) {
     const sc = 1 + 0.18 * (1 - echoA);
     ctx.globalAlpha = echoA * 0.6; ctx.save(); ctx.translate(an.chest.x, an.chest.y); ctx.scale(sc, sc); ctx.translate(-an.chest.x, -an.chest.y); ctx.drawImage(echoCv, 0, 0); ctx.restore();
@@ -288,7 +346,7 @@ function frame(now) {
     if (pendingCal && voice?.kind === 'mic' && !voice.cal && voice.calResult) { pendingCal = false; fb.event('soundcheck', { result: voice.calResult, refDb: r2(voice.refDb ?? 0), refPitch: r2(voice.refPitch) }); }
   }
   const fs = $('#fbStat');
-  fs.className = fb.ok ? 'on' : 'off'; fs.textContent = fb.ok ? '● logging for Claude' : 'not logging: start with Start Storycraft.cmd';
+  fs.className = fb.ok ? 'on' : 'off'; fs.textContent = fb.ok ? '● logging for Claude' : 'not logging: start with Start Star Child.cmd';
 
   // UI
   $('#meter').style.width = Math.round(V.e * 100) + '%';

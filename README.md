@@ -10,17 +10,19 @@ Nothing is ever fully solid, and there are no hard edges. The figure is an inter
 
 - **Follows the storyteller:** a shadow-like figure that moves with them, from a webcam outline (live body tracking) or a simulated figure for demos. Kinect support is planned.
 - **Listens to the voice:** reads loudness, pitch, brightness, roughness and dynamics to tell a whisper, mumble, normal talk, shout, growl or scream apart. Each one shapes the figure differently.
-- **Turns the voice into light:** five voice styles: spectrum bars, wireframe membrane, flowing strands, liquid glass and neon rings. Effects are faint close to the body and strongest at their edges.
+- **Turns the voice into light:** spikes that grow from the whole body, in four flavours (neon urchin, soft puffs, glass crystal, painted shards), plus spectrum bars, wireframe membrane and neon rings. Effects are faint close to the body and strongest at their tips. Louder voices bring denser, longer spikes.
+- **Leaves a wake:** as the storyteller moves, a faint echo trails behind them. It is longer while they speak, and the voice's echo reaches further than the body's.
+- **One palette:** shadow, voice, spikes and seed share one colour palette, matched to the background or chosen in settings.
 - **Breathes with the story:** size and solidity change slowly, like breathing. A loud moment followed by sudden silence is caught as a beat.
 - **Rests in silence:** after a pause, the figure shrinks back into an abstract seed form.
-- **Sets the scene:** 16:9 layered vector backgrounds (Bristol, London, dusk hills, dawn, storm, night sky, aurora, plain dark stage) that shift with depth as the storyteller moves.
+- **Sets the scene:** 16:9 layered vector backgrounds (Bristol, London, dusk hills, dawn, storm, night sky, aurora, plain dark stage). They are always gently alive, like a meadow in a breeze. They follow the storyteller strongly from side to side and more gently forward and back. A **Scene movement** slider lets the curator set how much the scene moves on its own.
 - **Reacts to words (optional):** swearing produces sharp spikes, and some scenes respond to keywords.
 
 ## Running it
 
 Requires Python 3 and Chrome or Edge.
 
-1. Double-click `Start Storycraft.cmd` (Windows), or run:
+1. Double-click `Start Star Child.cmd` (Windows), or run:
    ```
    python serve.py 8765
    ```
@@ -43,7 +45,7 @@ Requires Python 3 and Chrome or Edge.
 
 ## Settings
 
-Everything can be switched live: background, background mood, voice style, person source (webcam or simulated), how limbs pulse while talking, shadow tone, seed form, the response to a beat after a shout, where swearing spikes come from, silence timings, and word listening.
+Everything can be switched live: background, scene movement, how far the background follows the storyteller, background mood, voice style, colour palette, echo trail strength, person source (webcam or simulated), how limbs pulse while talking, shadow tone, seed form, the response to a beat after a shout, where swearing spikes come from, silence timings, and word listening.
 
 ## Privacy
 
@@ -62,6 +64,7 @@ js/voice.js               Microphone analysis and voice-type detection
 js/person.js              Simulated figure and body outline
 js/webcam.js              Webcam body tracking
 js/effects.js             Voice styles, swearing spikes and the silence seed
+js/palette.js             Shared colour palettes
 js/backgrounds.js         Layered vector backgrounds
 js/speech.js              Word listening
 js/feedback.js            Sends session events to the log

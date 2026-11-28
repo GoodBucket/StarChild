@@ -1,4 +1,4 @@
-"""Local server for the Storycraft visualiser.
+"""Local server for Star Child.
 
 Serves the page on http://localhost:8765 (browsers allow mic/webcam on localhost) and
 accepts feedback from the page at POST /log, appending it to logs/session-<time>.jsonl.
@@ -51,7 +51,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT") or (sys.argv[1] if len(sys.argv) > 1 else 8765))
-    print(f"Storycraft visualiser: http://localhost:{port}")
-    print(f"Feedback log:          {LOGFILE}")
+    print(f"Star Child:   http://localhost:{port}")
+    print(f"Feedback log: {LOGFILE}")
     print("Close this window to stop.")
     http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
