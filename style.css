@@ -73,3 +73,8 @@ body.idle { cursor: none; }
 @keyframes shimmer { 0%,100% { opacity: .55; } 50% { opacity: 1; } }
 .rain line { animation: rainfall .7s linear infinite; }
 .aur { animation: shimmer 6s ease-in-out infinite; }
+
+#panel .hint { display: block; margin-top: 4px; font-size: 11.5px; line-height: 1.4; opacity: 0.62; font-weight: 400; }
+
+#bg .tw { animation: tw 5s ease-in-out infinite; }
+@keyframes tw { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }

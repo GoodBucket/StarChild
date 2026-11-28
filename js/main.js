@@ -1,10 +1,9 @@
 import { BACKGROUNDS, buildBackgrounds } from './backgrounds.js';
 import { MicVoice, DemoVoice, MODES } from './voice.js';
-import { SimFigure, anchors, transformJoints, drawBody, buildEmitters } from './person.js';
-import { STYLES, STYLE_GLOW, SEEDS, CORES, emitterAmp, drawStyle, drawSpikes, newSpikes, drawSeed, drawCore } from './effects.js';
+import { SimFigure, anchors, transformJoints, drawBody, buildEmitters, interiorPoints } from './person.js';
+import { STYLES, STYLE_GLOW, SEEDS, emitterAmp, drawStyle, drawSpikes, newSpikes, drawSeed, drawCore, drawTexture } from './effects.js';
 import { PALETTES, getPalette } from './palette.js';
 import { WebcamBody } from './webcam.js';
-import { Words } from './speech.js';
 import { Feedback } from './feedback.js';
 
 const fb = new Feedback();
@@ -16,60 +15,74 @@ const smooth = x => x * x * (3 - 2 * x);
 
 // ---------- settings ----------
 const DEFAULTS = {
-  bg: 'bristol', mood: 'light', style: 'puff', palette: 'scene', follow: 2.5, sceneMove: 2, echo: 1,
-  spikeOrigin: 'within', motion: 'flow', core: 'cloud', shadowAmt: 0.55, innerGlow: false,
+  bg: 'pillar', mood: 'light', style: 'urchin', palette: 'scene', follow: 4, sceneMove: 2, echo: 1, reverb: 3,
+  motion: 'flow', core: 'cloud', shadowAmt: 0.55,
   source: 'sim', pulse: 'pitch', shadow: 'auto', seed: 'cluster',
-  beat: 'freeze', swearFrom: 'voice', shrinkDelay: 4, shrinkDur: 15, words: true, shareSpeech: true,
-  swears: 'fuck, fucking, fucker, fucked, shit, shitty, bollocks, bastard, bloody, damn, crap, piss, pissed, arse, arsehole, wanker, twat, bugger, sod, hell',
+  beat: 'freeze', swearFrom: 0.5, shrinkDelay: 4, shrinkDur: 15,
 };
 const set = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('starchild.v1') || '{}'));
-if (!STYLES.some(s => s[0] === set.style) || !set.rev2) { set.style = DEFAULTS.style; set.rev2 = true; }
+if (!STYLES.some(s => s[0] === set.style) || !set.rev3) { Object.assign(set, { style: DEFAULTS.style, bg: DEFAULTS.bg, follow: DEFAULTS.follow, rev3: true }); }
+if (typeof set.swearFrom !== 'number') set.swearFrom = DEFAULTS.swearFrom;
 const save = () => localStorage.setItem('starchild.v1', JSON.stringify(set));
 
+// Each setting carries a note: what to look for while testing, and what to tell Claude.
+const BG_OPTS = [['Deep space', BACKGROUNDS.filter(b => b.space)], ['Earth', BACKGROUNDS.filter(b => !b.space)]];
 const FIELDS = [
-  { k: 'bg', label: 'Background', opts: BACKGROUNDS.map(b => [b.key, b.name]) },
-  { k: 'sceneMove', label: 'Scene movement (the curator\'s choice: from a faint breeze to a windy, moving scene)', range: [0, 10, 0.5], unit: '' },
-  { k: 'follow', label: 'Background follows the storyteller', range: [0, 6, 0.1], unit: '×' },
-  { k: 'mood', label: 'Background mood', opts: [['light', 'Light-hearted: background stays put'], ['story', 'The background tells the story too']] },
-  { k: 'style', label: 'Voice style', opts: STYLES },
-  { k: 'palette', label: 'Colour palette (everything on screen)', opts: PALETTES },
-  { k: 'spikeOrigin', label: 'Spikes start', opts: [['within', 'From within the body'], ['outline', 'At the outline']] },
-  { k: 'motion', label: 'Spike movement', opts: [['flow', 'Flow outward: born slowly inside, leaving fast'], ['rooted', 'Rooted: grow and shrink in place']] },
-  { k: 'core', label: 'Thinking core (inside the head, always there)', opts: CORES },
-  { k: 'shadowAmt', label: 'Shadow darkness', range: [0.1, 1, 0.05], unit: '' },
-  { k: 'innerGlow', label: 'Glow from inside (warm core fading to shadow at the edges)', check: true },
-  { k: 'echo', label: 'Echo trail behind the storyteller', range: [0, 2, 0.1], unit: '×' },
-  { k: 'source', label: 'Person', opts: [['sim', 'Simulated figure (your mouse moves them)'], ['webcam', 'Webcam outline (live body tracking)']] },
-  { k: 'pulse', label: 'Limb pulse while talking', opts: [['pitch', 'By pitch range (low legs, high head)'], ['syllable', 'Together, with syllables'], ['ripple', 'Ripple out through the body']] },
-  { k: 'shadow', label: 'Shadow tone', opts: [['auto', 'Auto: contrast with the background'], ['dark', 'Dark shadow'], ['light', 'Luminous mist']] },
-  { k: 'seed', label: 'Silence form (the seed)', opts: SEEDS },
-  { k: 'beat', label: 'Beat after a shout', opts: [['freeze', 'Freeze, then exhale'], ['collapse', 'Collapse inward'], ['echo', 'Echo afterimage']] },
-  { k: 'swearFrom', label: 'Swearing spikes come from', opts: [['voice', 'Wherever the voice is'], ['core', 'The core: a gut reaction']] },
-  { k: 'shrinkDelay', label: 'Silence before shrinking', range: [1, 15, 0.5], unit: 's' },
-  { k: 'shrinkDur', label: 'Time to shrink to the seed', range: [3, 60, 1], unit: 's' },
-  { k: 'words', label: 'Listen for words (swearing, keywords)', check: true },
-  { k: 'shareSpeech', label: 'Save what I say to the feedback log for Claude', check: true },
+  { k: 'bg', label: 'Background', groups: BG_OPTS,
+    hint: 'Look for: does the scene hold the story without pulling eyes away from the storyteller? Tell me which to keep, which feel wrong, and what is missing.' },
+  { k: 'sceneMove', label: 'Scene movement (the curator\'s choice)', range: [0, 10, 0.5], unit: '',
+    hint: 'Watch the scene with nobody speaking. Low: it should feel alive, but you could not point at what moved. High: drifting gas, a moving scene. Tell me the number for a calm story and for a restless one.' },
+  { k: 'follow', label: 'Background follows the storyteller', range: [0, 8, 0.1], unit: '×',
+    hint: 'Walk side to side, then forward and back. Look for: the scene sliding the other way, near layers more than far ones, so the stage feels deep. Tell me: too little, right, or seasick.' },
+  { k: 'mood', label: 'Background mood', opts: [['light', 'Light-hearted: background stays put'], ['story', 'The background tells the story too']],
+    hint: 'Story: the scene dims as the storyteller fades into silence and brightens as they grow. Tell me: does that help, or distract?' },
+  { k: 'style', label: 'Voice style', opts: STYLES,
+    hint: 'Talk, whisper and shout in each. Look for: which feels most like a voice made visible. Tell me your favourites and any to delete.' },
+  { k: 'palette', label: 'Colour palette (everything on screen)', opts: PALETTES,
+    hint: '"Match the background" takes its colours from the scene. Tell me if a figure ever clashes with its scene.' },
+  { k: 'motion', label: 'Spike movement', opts: [['flow', 'Flow outward: born slowly inside, leaving fast'], ['rooted', 'Rooted: grow and shrink in place']],
+    hint: 'Try each on a few backgrounds. Tell me which suits which scene, or if one always wins.' },
+  { k: 'reverb', label: 'Reverb (how long everything lingers)', range: [0.5, 15, 0.5], unit: 's',
+    hint: 'Shout, then stop dead. Look for: spikes and figure easing back like a sound dying in a room; the very end breaks into fine hiss. Tell me the number that feels like the room you want.' },
+  { k: 'shadowAmt', label: 'Shadow darkness', range: [0.1, 1, 0.05], unit: '',
+    hint: 'Look for: you can see the scene through the person, but they are clearly there. Tell me the number.' },
+  { k: 'shadow', label: 'Shadow tone', opts: [['auto', 'Auto: contrast with the background'], ['dark', 'Dark shadow'], ['light', 'Luminous mist']],
+    hint: 'Auto picks a dark shadow on bright scenes and mist on dark ones.' },
+  { k: 'echo', label: 'Echo trail behind the storyteller', range: [0, 2, 0.1], unit: '×',
+    hint: 'Move while talking, then while silent. Look for: a faint wake behind you, longer while speaking. Tell me: too much, too little, or remove it.' },
+  { k: 'pulse', label: 'Limb pulse while talking', opts: [['pitch', 'By pitch range (low legs, high head)'], ['syllable', 'Together, with syllables'], ['ripple', 'Ripple out through the body']],
+    hint: 'Talk normally in each. Pitch: a low voice lights the legs, a high voice the head. Syllables: everything pulses together. Ripple: waves travel out from the head. Tell me which feels most like talking, or if you cannot tell them apart.' },
+  { k: 'beat', label: 'Beat after a shout', opts: [['freeze', 'Freeze, then exhale'], ['collapse', 'Collapse inward'], ['echo', 'Echo afterimage']],
+    hint: 'Shout for a second, then go completely silent. Freeze: everything holds, then exhales. Collapse: the figure pulls in. Echo: a ghost of the shout lingers. Tell me which you notice and which feels right.' },
+  { k: 'swearFrom', label: 'Swearing spikes: from the voice ↔ from the core', range: [0, 1, 0.05], unit: '',
+    hint: 'Press the "swear" test button below. 0: the burst comes from wherever the voice is strongest. 1: from the core, a gut reaction. Tell me where between feels right.' },
+  { k: 'seed', label: 'Silence form (the seed)', opts: SEEDS,
+    hint: 'Stay silent until the figure becomes the seed. Tell me which form feels right, or what it should be instead.' },
+  { k: 'shrinkDelay', label: 'Silence before shrinking', range: [1, 15, 0.5], unit: 's',
+    hint: 'Look for: a normal dramatic pause should NOT start the shrink; a real silence should. Tell me the number.' },
+  { k: 'shrinkDur', label: 'Time to shrink to the seed', range: [3, 60, 1], unit: 's',
+    hint: 'How long the shrink takes once it starts. Tell me if it feels rushed or dragging.' },
+  { k: 'source', label: 'Person', opts: [['sim', 'Simulated figure (your mouse moves them)'], ['webcam', 'Webcam outline (live body tracking)']],
+    hint: 'Webcam: step back so your whole body is in view. Tell me how well the figure follows you, and any lag.' },
 ];
 
 function buildPanel() {
   const box = $('#fields'); box.innerHTML = '';
   for (const f of FIELDS) {
     const lab = document.createElement('label');
-    if (f.check) {
-      lab.className = 'check';
-      lab.innerHTML = `<input type="checkbox" ${set[f.k] ? 'checked' : ''}> ${f.label}`;
-      lab.querySelector('input').onchange = e => apply(f.k, e.target.checked);
-    } else if (f.range) {
+    if (f.range) {
       lab.innerHTML = `${f.label} <span class="val">${set[f.k]} ${f.unit}</span><input type="range" min="${f.range[0]}" max="${f.range[1]}" step="${f.range[2]}" value="${set[f.k]}">`;
       const val = lab.querySelector('.val');
       lab.querySelector('input').oninput = e => { val.textContent = `${e.target.value} ${f.unit}`; apply(f.k, +e.target.value); };
     } else {
-      lab.innerHTML = `${f.label}<select>${f.opts.map(([v, n]) => `<option value="${v}" ${v === set[f.k] ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
+      const opt = ([v, n]) => `<option value="${v}" ${v === set[f.k] ? 'selected' : ''}>${n}</option>`;
+      const inner = f.groups ? f.groups.map(([g, list]) => `<optgroup label="${g}">${list.map(b => opt([b.key, b.name])).join('')}</optgroup>`).join('') : f.opts.map(opt).join('');
+      lab.innerHTML = `${f.label}<select>${inner}</select>`;
       lab.querySelector('select').onchange = e => apply(f.k, e.target.value);
     }
+    if (f.hint) { const h = document.createElement('small'); h.className = 'hint'; h.textContent = f.hint; lab.appendChild(h); }
     box.appendChild(lab);
   }
-  $('#swears').value = set.swears;
   $('#simButtons').innerHTML = '';
   for (const m of ['whisper', 'mumble', 'talk', 'shout', 'growl', 'scream', 'swear', 'silent']) {
     const b = document.createElement('button'); b.textContent = m === 'silent' ? 'silence' : m;
@@ -80,7 +93,7 @@ function buildPanel() {
 
 function apply(k, v) {
   set[k] = v; save(); fb.event('setting', { key: k, value: v });
-  if (k === 'bg') showBg(); if (k === 'source') setSource(); if (k === 'words') v ? startWords() : words.stop();
+  if (k === 'bg') showBg(); if (k === 'source') setSource();
   if (k === 'style') chip(STYLES.find(s => s[0] === v)[1]);
   updateBar();
 }
@@ -131,18 +144,14 @@ async function setSource() {
   } else fig = sim;
 }
 
-const words = new Words(onWord);
-words.onTranscript = (text, conf) => { if (set.shareSpeech && text) fb.event('said', { text, conf: r2(conf || 0), ...snapshot() }); };
-function startWords() { if (!started || !set.words || voice?.kind !== 'mic') return; words.setSwears(set.swears); words.start(); }
-$('#swears').onchange = e => { set.swears = e.target.value; save(); words.setSwears(set.swears); };
-
 // ---------- state ----------
 const P = { presence: 0, silT: 0, size: 1, core: 0.35, shell: 0.25, sizeKick: 0 };
 let spikes = { k: 0, rays: [] };
 let freezeT = 0, echoA = 0, loudT = 0, sinceLoud = 99;
 let rise = 0, riseT = 0, clockGlow = 0;
 const hist = new Float32Array(40);
-let ampS = [], E = [], J2 = {};
+let ampS = [], tail = [], E = [], J2 = {};
+const IP = [];
 let t = 0, effT = 0, last = performance.now();
 
 let lastV = null, curMode = 'silent', candMode = 'silent', candT = 0, fpsN = 0, fpsT = 0, fps = 0, sampleT = 0, lastWordsStatus = '', pendingCal = false, milestone = '';
@@ -205,7 +214,7 @@ function frame(now) {
   const vis = smooth(P.presence), presScale = 0.12 + 0.88 * vis;
 
   // slow, breathing changes in size and solidity
-  const kb = Math.min(1, dt / 1.3);
+  const kb = Math.min(1, dt / (m.silent > 0.5 ? Math.max(1.3, set.reverb * 0.5) : 1.3));
   const sizeT = 1 - 0.16 * m.whisper + 0.08 * m.shout + 0.28 * m.scream + 0.04 * m.growl;
   const coreT = clamp(0.32 + 0.38 * m.whisper + 0.5 * m.growl + 0.12 * m.mumble - 0.08 * m.scream, 0.12, 0.8);
   const shellT = clamp(0.26 + 0.3 * m.whisper + 0.12 * m.mumble + 0.06 * m.talk - 0.06 * m.scream, 0.12, 0.55);
@@ -275,23 +284,21 @@ function frame(now) {
       if (fig === cam && k >= 1 && cam.hasMask) { c.translate(a0.chest.x, a0.chest.y); c.scale(S, S); c.translate(-a0.chest.x, -a0.chest.y); cam.drawMask(c); }
       else drawBody(c, J2, 36, S2, k, '#fff');
       c.filter = 'none'; c.setTransform(1, 0, 0, 1, 0, 0);
-      c.globalCompositeOperation = 'source-in'; c.fillStyle = c === cctx && set.innerGlow ? 'rgb(' + pal.warm + ')' : col; c.fillRect(0, 0, 640, 360); c.globalCompositeOperation = 'source-over';
+      c.globalCompositeOperation = 'source-in'; c.fillStyle = col; c.fillRect(0, 0, 640, 360); c.globalCompositeOperation = 'source-over';
     }
     const sh = set.shadowAmt;
     pctx.globalAlpha = P.shell * 0.45 * vis * sh; pctx.drawImage(haloCv, 0, 0, 1280, 720);
     pctx.globalAlpha = P.shell * 0.7 * vis * sh; pctx.drawImage(shellCv, 0, 0, 1280, 720);
-    if (set.innerGlow) {
-      // the inside glows warm and fades out into the shadow at the edges
-      pctx.globalCompositeOperation = bg.bright ? 'source-over' : 'lighter';
-      pctx.globalAlpha = (0.35 + 0.5 * coreA) * vis; pctx.drawImage(coreCv, 0, 0, 1280, 720);
-      pctx.globalCompositeOperation = 'source-over';
-    } else { pctx.globalAlpha = coreA * vis * Math.min(1, sh * 1.3); pctx.drawImage(coreCv, 0, 0, 1280, 720); }
+    pctx.globalAlpha = coreA * vis * Math.min(1, sh * 1.3); pctx.drawImage(coreCv, 0, 0, 1280, 720);
     pctx.globalAlpha = 1;
+    // fine, faint puffs filling the body, so there is no empty line down the middle
+    interiorPoints(J2, 36, S2, IP);
+    drawTexture(pctx, IP, S2, t, V.e, vis, pal, !bg.bright);
   }
   // the thinking core: always there. In silence it drifts down to where the seed forms.
   if (present) {
     const f = 1 - vis, cx = an.head.x + (seedPos.x - an.head.x) * f, cy = an.head.y + (seedPos.y - an.head.y) * f;
-    drawCore(pctx, set.core, cx, cy, 36 * Math.max(0.7, S2) * 1.55, t, V.e, pal, 0.55 * (0.45 + 0.55 * vis), !bg.bright);
+    drawCore(pctx, 'cloud', cx, cy, 36 * Math.max(0.7, S2) * 1.55, t, V.e, pal, 0.55 * (0.45 + 0.55 * vis), !bg.bright);
   }
 
   // voice effects
@@ -300,21 +307,25 @@ function frame(now) {
   effT += dt * (freezeT > 0 ? 0.05 : 1);
   fctx.clearRect(0, 0, 1280, 720);
   if (present) {
-    buildEmitters(J2, 36, S2, E, set.spikeOrigin === 'within');
-    if (ampS.length !== E.length) ampS = new Array(E.length).fill(0);
+    buildEmitters(J2, 36, S2, E, true);
+    if (ampS.length !== E.length) { ampS = new Array(E.length).fill(0); tail = new Array(E.length).fill(0); }
     if (freezeT <= 0) for (let i = 0; i < E.length; i++) {
       const a = emitterAmp(E[i], V, set, effT, hist) * vis;
-      ampS[i] += (a - ampS[i]) * Math.min(1, dt * (a > ampS[i] ? 16 : 4.5));
+      const up = a > ampS[i];
+      ampS[i] += (a - ampS[i]) * Math.min(1, dt * (up ? 16 : 4.6 / set.reverb));
+      tail[i] = up || ampS[i] < 1e-3 ? 0 : clamp(1 - a / ampS[i]);
     }
-    drawStyle(fctx, set.style, E, ampS, V, effT, S2, an, pal, lean, bg.bright, { flow: set.motion === 'flow' });
+    drawStyle(fctx, set.style, E, ampS, V, effT, S2, an, pal, lean, bg.bright, { flow: set.motion === 'flow', tail });
   }
   // swearing spikes
   if (spikes.k > 0) {
     let o = an.chest;
     if (!present || vis < 0.3) o = seedPos;
-    else if (set.swearFrom === 'voice') {
+    else {
+      // slider: 0 = from wherever the voice is strongest, 1 = from the core
       const reg = { head: 0, core: 0, leg: 0, arm: 0 }; E.forEach((p, i) => reg[p.region] += ampS[i]);
-      o = reg.head > reg.core * 0.6 ? an.head : reg.leg > reg.core ? an.pelvis : an.chest;
+      const v = reg.head > reg.core * 0.6 ? an.head : reg.leg > reg.core ? an.pelvis : an.chest, f = set.swearFrom;
+      o = { x: v.x + (an.chest.x - v.x) * f, y: v.y + (an.chest.y - v.y) * f };
     }
     drawSpikes(fctx, spikes, o, Math.max(0.6, S2), t, pal);
     spikes.k -= dt / 1.4;
@@ -359,8 +370,6 @@ function frame(now) {
     sampleT += dt; if (sampleT >= 1) { sampleT = 0; fb.event('sample', { ...snapshot(), fps }); }
     const ms = P.presence < 0.05 ? 'seed' : P.presence > 0.95 ? 'full' : milestone;
     if (ms !== milestone) { milestone = ms; fb.event('presence', { state: ms }); }
-    if (words.status !== lastWordsStatus) { lastWordsStatus = words.status; fb.event('words', { status: words.status }); }
-    if (pendingCal && voice?.kind === 'mic' && !voice.cal && voice.calResult) { pendingCal = false; fb.event('soundcheck', { result: voice.calResult, refDb: r2(voice.refDb ?? 0), refPitch: r2(voice.refPitch) }); }
   }
   const fs = $('#fbStat');
   fs.className = fb.ok ? 'on' : 'off'; fs.textContent = fb.ok ? '● logging for Claude' : 'not logging: start with Start Star Child.cmd';
@@ -370,10 +379,6 @@ function frame(now) {
   const mode = present ? domMode(V) : 'empty stage';
   $('#barMode').textContent = mode === 'silent' && P.presence < 1 ? (P.presence < 0.05 ? 'seed' : 'silence') : mode;
   if (!$('#hud').hidden) hud(V);
-  if (voice?.kind === 'mic') {
-    if (voice.cal) $('#calStatus').textContent = `Listening… ${Math.max(0, voice.cal.dur - voice.cal.t).toFixed(1)} s`;
-    else if (voice.calResult) { $('#calStatus').textContent = voice.calResult === 'ok' ? `Calibrated: normal talking ≈ ${voice.refDb.toFixed(0)} dB, ${voice.refPitch.toFixed(0)} Hz` : 'Too quiet. Try again, speaking normally.'; }
-  }
   requestAnimationFrame(frame);
 }
 
@@ -383,7 +388,7 @@ function hud(V) {
   if (f.demo) s += `demo voice: ${f.demo}\n\n`;
   else if (f.db != null) s += `level   ${f.db.toFixed(1)} dB   (vs normal ${f.rel >= 0 ? '+' : ''}${f.rel.toFixed(1)})\nfloor   ${f.floor.toFixed(1)} dB   ${f.calibrated ? 'calibrated' : 'learning'}\npitch   ${f.pitch.toFixed(0)} Hz   clarity ${f.clarity.toFixed(2)}\nbright  ${f.centroid.toFixed(0)} Hz\nnoisy   ${f.flat.toFixed(2)}   rough ${f.rough.toFixed(2)}   bass ${f.bassRatio.toFixed(2)}\n\n`;
   for (const m of MODES) s += `${m.padEnd(8)}${bar(V.modes[m])}\n`;
-  s += `\nenergy  ${bar(V.e)}\nbands   L ${V.bands[0].toFixed(2)}  M ${V.bands[1].toFixed(2)}  H ${V.bands[2].toFixed(2)}\npresence ${P.presence.toFixed(2)}  size ${P.size.toFixed(2)}  core ${P.core.toFixed(2)}\nwords   ${words.status}`;
+  s += `\nenergy  ${bar(V.e)}\nbands   L ${V.bands[0].toFixed(2)}  M ${V.bands[1].toFixed(2)}  H ${V.bands[2].toFixed(2)}\npresence ${P.presence.toFixed(2)}  size ${P.size.toFixed(2)}  core ${P.core.toFixed(2)}`;
   $('#hud').textContent = s;
 }
 
@@ -396,13 +401,12 @@ async function begin(kind) {
     voice = v;
   } else { voice = new DemoVoice(); voice.onSwear = () => onWord('(demo)', 'swear'); }
   started = true; $('#start').classList.add('gone');
-  fb.event('start', { voice: kind, settings: { ...set, swears: undefined }, screen: `${innerWidth}x${innerHeight}` });
-  setSource(); startWords();
+  fb.event('start', { voice: kind, settings: { ...set }, screen: `${innerWidth}x${innerHeight}` });
+  setSource();
   chip(kind === 'mic' ? 'Listening. Press S for settings, D for details.' : 'Demo voice. Press S for settings and voice buttons.', 4);
 }
 $('#goMic').onclick = () => begin('mic');
 $('#goDemo').onclick = () => begin('demo');
-$('#soundCheck').onclick = () => { if (voice?.kind === 'mic') { voice.calResult = null; voice.calibrate(4); pendingCal = true; } else $('#calStatus').textContent = 'Sound check needs the microphone.'; };
 
 // ---------- keys ----------
 const panel = $('#panel');
@@ -423,7 +427,7 @@ addEventListener('keydown', e => {
   else if (k === 'h') $('#bar').classList.toggle('hide');
   else if (k === 'f') { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.(); }
   else if (k === 'v') { const i = STYLES.findIndex(s => s[0] === set.style); apply('style', STYLES[(i + 1) % STYLES.length][0]); buildPanel(); }
-  else if (/^[1-8]$/.test(k)) { apply('bg', BACKGROUNDS[+k - 1].key); buildPanel(); }
+  else if (/^[1-9]$/.test(k)) { apply('bg', BACKGROUNDS[+k - 1].key); buildPanel(); }
 });
 
 buildPanel(); showBg(); updateBar();

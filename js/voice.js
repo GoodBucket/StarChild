@@ -86,7 +86,12 @@ export class MicVoice {
     const voiced = sm(clarity, 0.45, 0.75) * active;
 
     // Reference loudness ("normal talking") — from sound check, else slowly learned
-    if (active > 0.8 && clarity > 0.6 && Math.abs(db - this.autoRef) < 9) this.autoRef += (db - this.autoRef) * Math.min(1, dt * 0.08);
+    // (the first ~20 s of voiced speech learn fast and from a wide window, then it settles)
+    if (active > 0.8 && clarity > 0.6) {
+      this.learnT = (this.learnT || 0) + dt;
+      const early = this.learnT < 20;
+      if (Math.abs(db - this.autoRef) < (early ? 25 : 9)) this.autoRef += (db - this.autoRef) * Math.min(1, dt * (early ? 0.5 : 0.08));
+    }
     const ref = this.refDb ?? this.autoRef;
     const rel = db - ref;
     const rough = active * sm(0.8 - clarity, 0.05, 0.35) * (1 - sm(flat, 0.25, 0.45));

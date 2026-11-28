@@ -30,12 +30,12 @@ export function emitterAmp(p, V, set, t, hist) {
   if (set.pulse === 'pitch') pulse = band * (0.4 + V.e) * 1.4;
   else if (set.pulse === 'syllable') pulse = V.syll * 1.5 + V.e * 0.5;
   else { const d = Math.min(hist.length - 1, Math.round(Math.abs(p.u - 0.15) * 36)); pulse = hist[d] * 1.4 + V.e * 0.3; }
-  let A = 0.1 * m.mumble + 0.05 * m.whisper
+  let A = 0.1 * m.mumble + m.whisper * 0.26 * (0.85 + 0.15 * Math.sin(t * 0.5 + p.i * 0.7))
     + m.talk * (0.2 + pulse * 0.85)
     + m.shout * (p.region === 'head' ? 2.1 : 0.4) * (0.6 + V.e)
     + m.scream * 2.3 * (0.75 + V.e * 0.5) * (0.85 + 0.3 * noise(t * 9, p.i))
     + m.growl * (p.region === 'core' ? 1.7 : 0.3) * (0.55 + 0.45 * Math.abs(Math.sin(t * 19)));
-  if (p.ext) A += m.whisper * 2.6 * (0.7 + 0.3 * Math.sin(t * 0.9 + p.i));
+  if (p.ext) A += m.whisper * 0.18 * (0.7 + 0.3 * Math.sin(t * 0.6 + p.i));
   return A;
 }
 
@@ -44,7 +44,7 @@ export function emitterAmp(p, V, set, t, hist) {
 export function drawStyle(ctx, style, E, amps, V, t, S, an, pal, lean, bright, opts = {}) {
   const off = (6 + 10 * V.modes.mumble) * S;
   const unit = 95 * S;
-  if (FLAV[style]) return spikes(ctx, FLAV[style], E, amps, off, unit, S, t, V, pal, lean, bright, opts.flow);
+  if (FLAV[style]) return spikes(ctx, FLAV[style], E, amps, off, unit, S, t, V, pal, lean, bright, opts.flow, opts.tail);
   if (style === 'bars') return bars(ctx, E, amps, off, unit, S, pal);
   if (style === 'wire') return wire(ctx, E, amps, off, unit, S, t, pal);
   if (style === 'rings') return rings(ctx, E, amps, off, unit, S, t, V, an, pal);
@@ -91,7 +91,7 @@ function fillLayers(ctx, B, gr, alpha) {
 const PH = Float32Array.from({ length: 512 * 6 }, () => Math.random());
 let lastFlowT = null;
 
-function spikes(ctx, F, E, amps, off, unit, S, t, V, pal, lean, bright, flow) {
+function spikes(ctx, F, E, amps, off, unit, S, t, V, pal, lean, bright, flow, tail) {
   const fdt = lastFlowT == null ? 0 : Math.min(0.1, Math.max(0, t - lastFlowT)); lastFlowT = t;
   const G = F.grads.map(() => newLayers());
   const dark = F.facet ? newLayers() : null, spine = F.facet ? newBuckets() : null, ink = F.ink ? newLayers() : null;
@@ -102,21 +102,29 @@ function spikes(ctx, F, E, amps, off, unit, S, t, V, pal, lean, bright, flow) {
     for (let k = 0; k < F.n; k++) {
       const nd = ns[k], vis = sm(nd.th, nd.th + 0.2, a); if (vis <= 0) continue;
       // whispers: long extremities that sway slowly, like a held breath
-      const sway = wh * p.ext * 0.22 * Math.sin(t * 0.6 + i * 0.3 + k);
-      let dx = Math.cos(base + nd.j * F.jit + sway), dy = Math.sin(base + nd.j * F.jit + sway);
+      const sway = wh * 0.12 * Math.sin(t * 0.5 + i * 0.3 + k);
+      const jit = nd.j * F.jit * (1 - 0.5 * wh);
+      let dx = Math.cos(base + jit + sway), dy = Math.sin(base + jit + sway);
       // motion: spikes facing the way of travel shorten, the ones behind stream out and lean back
       const facing = lm > 0 ? -(dx * lean.x + dy * lean.y) / lm : 0;
       const stretch = Math.min(2.2, Math.max(0.3, 1 - facing * lm * 1.3));
       dx += lean.x * 0.8; dy += lean.y * 0.8; const dl = Math.hypot(dx, dy) || 1; dx /= dl; dy /= dl;
       const L = unit * (a / (1 + 0.6 * a)) * 1.3 * F.len * nd.lf * vis * stretch * (0.9 + 0.1 * noise(t * F.shim, i * 3 + k));
       if (L < 2) continue;
-      let w = F.w * nd.w * S * (0.6 + 0.4 * Math.min(1, a));
+      let w = F.w * nd.w * S * (0.6 + 0.4 * Math.min(1, a)) * (1 - 0.45 * wh);
+      // reverb tail: as a spike dies away it breaks up into fine, flickering grain (the hiss)
+      const tl = tail ? tail[i] : 0;
+      if (tl > 0.35) {
+        const g = noise(t * 31 + k * 7.3, i * 1.7 + k);
+        if (g < (tl - 0.35) * 1.1) continue;
+        w *= 0.45 + 0.55 * g;
+      }
       // from within: the spike starts at the emitter inside the body and runs out through the edge
       const depth = p.depth || 0;
       let r0 = depth ? 0 : off, len = L + (depth ? depth + off : 0);
       if (flow) {
         const pi = (i % 512) * 6 + k;
-        PH[pi] = (PH[pi] + fdt * (0.25 + 1.1 * a)) % 1;
+        PH[pi] = (PH[pi] + fdt * (0.25 + 1.1 * a) * (1 - 0.55 * wh)) % 1;
         const ph = PH[pi], u = Math.pow(ph, 2.2) * 1.1, streak = len * (0.3 + 0.45 * u);
         const s1 = len * u; r0 = Math.max(0, s1 - streak); len = s1 - r0;
         w *= sm(0, 0.12, ph) * (1 - sm(0.8, 1, ph));
@@ -325,5 +333,22 @@ export function drawCore(ctx, kind, x, y, R, t, e, pal, alpha, additive) {
     const r = R * (0.95 + 0.12 * Math.sin(t * 0.5) + 0.35 * e);
     blob(wx, wy, r, pal.warm, A * 0.42); blob(-wx * 0.6, -wy * 0.6, r * 0.55, pal.warmHi, A * 0.3);
   }
+  ctx.restore();
+}
+
+// ---------- interior texture ----------
+// Very fine, faint puffs scattered through the inside of the body: a texture rather than a shape.
+// They drift slowly and brighten a little with the voice, so the inside is never an empty gap.
+export function drawTexture(ctx, pts, S, t, e, vis, pal, additive) {
+  if (vis <= 0.01) return;
+  const B = newLayers(), A = vis * (0.55 + 0.45 * Math.min(1, e * 1.6));
+  for (const q of pts) {
+    const ang = q.a + Math.sin(t * 0.3 + q.p) * 0.6;
+    const L = (5 + 9 * q.z + 8 * e) * S, w = (0.7 + 0.6 * q.z) * S;
+    const dx = Math.cos(ang), dy = Math.sin(ang), x = q.x - dx * L * 0.5, y = q.y - dy * L * 0.5;
+    blade(B, x, y, dx, dy, 0, L, w, 0);
+  }
+  ctx.save(); ctx.globalCompositeOperation = additive ? 'lighter' : 'source-over'; ctx.filter = `blur(${(0.8 * S).toFixed(2)}px)`;
+  fillLayers(ctx, B, pal.grad('w', 4), 0.32 * A);
   ctx.restore();
 }

@@ -89,6 +89,26 @@ export function drawBody(ctx, J, headR, S, k, color) {
 }
 
 // Emitters: fixed counts per segment so smoothing arrays stay aligned frame to frame.
+// Points scattered through the inside of the body (torso, limbs, head) for the fine interior
+// texture. Fixed random positions per segment, so they move with the body instead of flickering.
+const SEGS = [['neck', 'pel', 50, 70], ['shL', 'elL', 15, 14], ['elL', 'wrL', 12, 12], ['shR', 'elR', 15, 14], ['elR', 'wrR', 12, 12],
+  ['hipL', 'knL', 20, 18], ['knL', 'anL', 15, 16], ['hipR', 'knR', 20, 18], ['knR', 'anR', 15, 16]];
+const IPTS = []; { let k = 0; for (let s = 0; s < SEGS.length; s++) for (let i = 0; i < SEGS[s][3]; i++, k++) IPTS.push({ s, f: Math.random(), l: Math.random() * 2 - 1, a: Math.random() * 6.283, p: Math.random() * 6.283, z: Math.random() }); for (let i = 0; i < 30; i++) IPTS.push({ s: -1, f: Math.random(), l: Math.random(), a: Math.random() * 6.283, p: Math.random() * 6.283, z: Math.random() }); }
+export function interiorPoints(J, headR, S, out = []) {
+  const pel = mid(J.hipL, J.hipR), get = k => k === 'pel' ? pel : J[k];
+  for (let i = 0; i < IPTS.length; i++) {
+    const q = IPTS[i], o = out[i] || (out[i] = {});
+    if (q.s < 0) { const r = Math.sqrt(q.l) * headR * 0.85 * S; o.x = J.head.x + Math.cos(q.a) * r; o.y = J.head.y + Math.sin(q.a) * r * 1.18; }
+    else {
+      const [ka, kb, w] = SEGS[q.s], a = get(ka), b = get(kb), dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1;
+      o.x = a.x + dx * q.f - dy / L * q.l * w * S * 0.85; o.y = a.y + dy * q.f + dx / L * q.l * w * S * 0.85;
+    }
+    o.a = q.a; o.p = q.p; o.z = q.z;
+  }
+  out.length = IPTS.length;
+  return out;
+}
+
 // within: emitters sit inside the body (on the limb's centre line, scattered through the head)
 // and carry `depth`, the distance their spikes travel before they leave the body. Otherwise
 // they sit on the outline, as before.
@@ -102,12 +122,14 @@ export function buildEmitters(J, headR, S, out = [], within = false) {
   let chain = 0;
   const side = (a, b, w, region, u0, u1, count, extEnd) => {
     const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L;
-    const o = within ? 0.12 : 1;
     for (const sg of [1, -1]) {
       chain++;
       for (let i = 0; i < count; i++) {
         const f = i / (count - 1);
-        put(a.x + dx * f + sg * nx * w * S * o, a.y + dy * f + sg * ny * w * S * o, sg * nx, sg * ny, region, u0 + (u1 - u0) * f, extEnd && f > 0.75 ? 1 : 0, chain, within ? w * S * 0.88 : 0);
+        // within: each spike starts somewhere across the limb's width, some even past the middle,
+        // so there is no line (no spine) where they all begin
+        const o = within ? hash(n * 7 + 3) * 1.3 - 0.45 : 1;
+        put(a.x + dx * f + sg * nx * w * S * o, a.y + dy * f + sg * ny * w * S * o, sg * nx, sg * ny, region, u0 + (u1 - u0) * f, extEnd && f > 0.75 ? 1 : 0, chain, within ? w * S * (1 - o) * 0.9 : 0);
       }
     }
   };

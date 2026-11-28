@@ -1,6 +1,8 @@
 // Layered vector backgrounds. Every layer that should move with depth carries data-d
 // (0 = infinitely far, 1 = nearest). Each <svg> carries data-k = parallax strength in viewBox units.
 
+import { SPACE } from './space.js';
+
 const NS = 'xmlns="http://www.w3.org/2000/svg"';
 
 const BRISTOL = `<svg ${NS} viewBox="40 -67.5 600 337.5" preserveAspectRatio="xMidYMid slice" data-k="18">
@@ -94,6 +96,7 @@ const DARK = `<svg ${NS} viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid sl
 
 // bright: does a dark shadow read well on it? (used for "auto" shadow tone)
 export const BACKGROUNDS = [
+  ...SPACE,
   { key: 'bristol', name: 'Bristol · golden hour', svg: BRISTOL, bright: true },
   { key: 'london', name: 'London · dusk on the Thames', svg: LONDON, bright: false },
   { key: 'dusk', name: 'Dusk hills', svg: moodSVG('dusk', MOODS.dusk), bright: true, organic: true },
