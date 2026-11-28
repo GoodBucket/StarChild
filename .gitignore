@@ -1,0 +1,7 @@
+# Session logs can contain transcribed speech and notes: keep them local.
+logs/
+
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

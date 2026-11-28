@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Storycraft Institute · Visualiser prototype</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="stage">
+  <div id="bg"></div>
+  <canvas id="cv" width="1280" height="720"></canvas>
+  <div id="chip"></div>
+  <pre id="hud" hidden></pre>
+  <div id="noteBox" hidden><input id="noteIn" placeholder="Note for Claude: what happened, what did you expect? (Enter saves, Esc cancels)"></div>
+</div>
+
+<div id="bar">
+  <span id="barBg"></span>
+  <span id="barStyle"></span>
+  <span>Voice <span class="meter"><i id="meter"></i></span></span>
+  <span id="barMode"></span>
+  <span id="fbStat"></span>
+  <span class="keys">S settings · D details · N note · F fullscreen · H hide</span>
+</div>
+
+<aside id="panel" hidden>
+  <header><h2>Settings</h2><button id="closePanel" class="x" aria-label="Close settings">×</button></header>
+  <div id="fields"></div>
+  <section>
+    <h3>Voice</h3>
+    <button id="soundCheck">Sound check (speak normally for 4 s)</button>
+    <p class="help" id="calStatus"></p>
+  </section>
+  <section id="simSection">
+    <h3>Try a voice (demo mode)</h3>
+    <div class="chips" id="simButtons"></div>
+  </section>
+  <section>
+    <h3>Swear words that spike</h3>
+    <textarea id="swears" rows="4" spellcheck="false"></textarea>
+    <p class="help">Comma separated. Word listening uses the browser's speech recognition (Chrome or Edge).</p>
+  </section>
+  <footer class="help">S settings · D details · N note for Claude · F fullscreen · H hide bar · 1–8 backgrounds · V voice style</footer>
+</aside>
+
+<div id="start">
+  <div class="card">
+    <div class="mark"></div>
+    <h1>Storycraft Institute</h1>
+    <p>Visualiser prototype. Move your mouse to walk the stage. Speak, whisper, growl or shout and the figure answers.</p>
+    <button id="goMic">Start with microphone</button>
+    <button id="goDemo" class="ghost">Watch a demo voice</button>
+    <div id="err"></div>
+    <div class="keys">S settings · D details · F fullscreen · H hide</div>
+  </div>
+</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
