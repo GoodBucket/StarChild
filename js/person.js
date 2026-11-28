@@ -68,7 +68,7 @@ export function drawBody(ctx, J, headR, S, k, color) {
   ctx.moveTo(pts[0].x, pts[0].y); pts.slice(1).forEach(p => ctx.lineTo(p.x, p.y)); ctx.closePath(); ctx.fill();
   ctx.lineWidth = 30 * S * k; ctx.stroke();
   seg(J.neck, mid(J.shL, J.shR), 30);
-  seg(J.neck, J.head, 26);
+  seg(J.neck, { x: J.neck.x + (J.head.x - J.neck.x) * 0.45, y: J.neck.y + (J.head.y - J.neck.y) * 0.45 }, 26);
   seg(J.shL, J.elL, 30); seg(J.elL, J.wrL, 23);
   seg(J.shR, J.elR, 30); seg(J.elR, J.wrR, 23);
   seg(J.hipL, J.knL, 42); seg(J.knL, J.anL, 31);
@@ -78,31 +78,47 @@ export function drawBody(ctx, J, headR, S, k, color) {
   ctx.beginPath(); ctx.arc(J.wrL.x, J.wrL.y, 13 * S * k, 0, 7); ctx.arc(J.wrR.x, J.wrR.y, 13 * S * k, 0, 7); ctx.fill();
   ctx.beginPath(); ctx.ellipse(J.anL.x - 8 * S, J.anL.y + 6 * S, 22 * S * k, 10 * S * k, 0, 0, 7); ctx.fill();
   ctx.beginPath(); ctx.ellipse(J.anR.x + 8 * S, J.anR.y + 6 * S, 22 * S * k, 10 * S * k, 0, 0, 7); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(J.head.x, J.head.y, headR * S * k, headR * 1.18 * S * k, 0, 0, 7); ctx.fill();
+  // the head has no edge: it fades out from the middle (the colour is replaced later, alpha is kept)
+  const hr = headR * S * k * 1.3;
+  if (hr > 0.5) {
+    ctx.save(); ctx.translate(J.head.x, J.head.y); ctx.scale(1, 1.18);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, hr);
+    g.addColorStop(0, 'rgba(255,255,255,0.85)'); g.addColorStop(0.45, 'rgba(255,255,255,0.6)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, hr, 0, 7); ctx.fill(); ctx.restore();
+  }
 }
 
 // Emitters: fixed counts per segment so smoothing arrays stay aligned frame to frame.
-export function buildEmitters(J, headR, S, out = []) {
+// within: emitters sit inside the body (on the limb's centre line, scattered through the head)
+// and carry `depth`, the distance their spikes travel before they leave the body. Otherwise
+// they sit on the outline, as before.
+const hash = i => { const s = Math.sin(i * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+export function buildEmitters(J, headR, S, out = [], within = false) {
   let n = 0;
-  const put = (x, y, nx, ny, region, u, ext, chain) => {
+  const put = (x, y, nx, ny, region, u, ext, chain, depth = 0) => {
     const e = out[n] || (out[n] = {});
-    e.x = x; e.y = y; e.nx = nx; e.ny = ny; e.region = region; e.u = u; e.ext = ext; e.chain = chain; e.i = n; n++;
+    e.x = x; e.y = y; e.nx = nx; e.ny = ny; e.region = region; e.u = u; e.ext = ext; e.chain = chain; e.i = n; e.depth = depth; n++;
   };
   let chain = 0;
   const side = (a, b, w, region, u0, u1, count, extEnd) => {
     const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L;
+    const o = within ? 0.12 : 1;
     for (const sg of [1, -1]) {
       chain++;
       for (let i = 0; i < count; i++) {
         const f = i / (count - 1);
-        put(a.x + dx * f + sg * nx * w * S, a.y + dy * f + sg * ny * w * S, sg * nx, sg * ny, region, u0 + (u1 - u0) * f, extEnd && f > 0.75 ? 1 : 0, chain);
+        put(a.x + dx * f + sg * nx * w * S * o, a.y + dy * f + sg * ny * w * S * o, sg * nx, sg * ny, region, u0 + (u1 - u0) * f, extEnd && f > 0.75 ? 1 : 0, chain, within ? w * S * 0.88 : 0);
       }
     }
   };
   const cap = (a, b, r, region) => { // fan of emitters beyond the end of a limb (hands, feet)
     const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1, ang = Math.atan2(dy, dx);
     chain++;
-    for (let i = 0; i < 5; i++) { const a2 = ang + (i - 2) * 0.55; put(b.x + Math.cos(a2) * r * S, b.y + Math.sin(a2) * r * S, Math.cos(a2), Math.sin(a2), region, 1, 1, chain); }
+    for (let i = 0; i < 5; i++) {
+      const a2 = ang + (i - 2) * 0.55, c = Math.cos(a2), s = Math.sin(a2);
+      if (within) put(b.x, b.y, c, s, region, 1, 1, chain, r * S);
+      else put(b.x + c * r * S, b.y + s * r * S, c, s, region, 1, 1, chain);
+    }
   };
   const pel = mid(J.hipL, J.hipR);
   side(J.neck, pel, 58, 'core', 0.05, 0.3, 10, false);
@@ -116,7 +132,12 @@ export function buildEmitters(J, headR, S, out = []) {
   const hr = headR + 5;
   for (let i = 0; i < 22; i++) {
     const a = -Math.PI / 2 + (i / 22) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
-    put(J.head.x + c * hr * S, J.head.y + s * hr * 1.18 * S, c, s, 'head', 0.15, s < -0.55 ? 1 : 0, chain);
+    if (within) {
+      // scattered through the head, so the spikes have no single centre they converge on
+      const ja = hash(i) * Math.PI * 2, jr = Math.sqrt(hash(i + 50)) * hr * 0.45 * S;
+      const x = J.head.x + Math.cos(ja) * jr, y = J.head.y + Math.sin(ja) * jr * 1.18;
+      put(x, y, c, s, 'head', 0.15, s < -0.55 ? 1 : 0, chain, Math.max(4, hr * S * 1.1 - jr * (Math.cos(ja) * c + Math.sin(ja) * s)));
+    } else put(J.head.x + c * hr * S, J.head.y + s * hr * 1.18 * S, c, s, 'head', 0.15, s < -0.55 ? 1 : 0, chain);
   }
   out.length = n;
   return out;

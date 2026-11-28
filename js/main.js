@@ -1,7 +1,7 @@
 import { BACKGROUNDS, buildBackgrounds } from './backgrounds.js';
 import { MicVoice, DemoVoice, MODES } from './voice.js';
 import { SimFigure, anchors, transformJoints, drawBody, buildEmitters } from './person.js';
-import { STYLES, STYLE_GLOW, SEEDS, emitterAmp, drawStyle, drawSpikes, newSpikes, drawSeed } from './effects.js';
+import { STYLES, STYLE_GLOW, SEEDS, CORES, emitterAmp, drawStyle, drawSpikes, newSpikes, drawSeed, drawCore } from './effects.js';
 import { PALETTES, getPalette } from './palette.js';
 import { WebcamBody } from './webcam.js';
 import { Words } from './speech.js';
@@ -16,13 +16,14 @@ const smooth = x => x * x * (3 - 2 * x);
 
 // ---------- settings ----------
 const DEFAULTS = {
-  bg: 'bristol', mood: 'light', style: 'urchin', palette: 'scene', follow: 2.5, sceneMove: 2, echo: 1,
+  bg: 'bristol', mood: 'light', style: 'puff', palette: 'scene', follow: 2.5, sceneMove: 2, echo: 1,
+  spikeOrigin: 'within', motion: 'flow', core: 'cloud', shadowAmt: 0.55, innerGlow: false,
   source: 'sim', pulse: 'pitch', shadow: 'auto', seed: 'cluster',
   beat: 'freeze', swearFrom: 'voice', shrinkDelay: 4, shrinkDur: 15, words: true, shareSpeech: true,
   swears: 'fuck, fucking, fucker, fucked, shit, shitty, bollocks, bastard, bloody, damn, crap, piss, pissed, arse, arsehole, wanker, twat, bugger, sod, hell',
 };
 const set = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('starchild.v1') || '{}'));
-if (!STYLES.some(s => s[0] === set.style)) set.style = DEFAULTS.style;
+if (!STYLES.some(s => s[0] === set.style) || !set.rev2) { set.style = DEFAULTS.style; set.rev2 = true; }
 const save = () => localStorage.setItem('starchild.v1', JSON.stringify(set));
 
 const FIELDS = [
@@ -32,6 +33,11 @@ const FIELDS = [
   { k: 'mood', label: 'Background mood', opts: [['light', 'Light-hearted: background stays put'], ['story', 'The background tells the story too']] },
   { k: 'style', label: 'Voice style', opts: STYLES },
   { k: 'palette', label: 'Colour palette (everything on screen)', opts: PALETTES },
+  { k: 'spikeOrigin', label: 'Spikes start', opts: [['within', 'From within the body'], ['outline', 'At the outline']] },
+  { k: 'motion', label: 'Spike movement', opts: [['flow', 'Flow outward: born slowly inside, leaving fast'], ['rooted', 'Rooted: grow and shrink in place']] },
+  { k: 'core', label: 'Thinking core (inside the head, always there)', opts: CORES },
+  { k: 'shadowAmt', label: 'Shadow darkness', range: [0.1, 1, 0.05], unit: '' },
+  { k: 'innerGlow', label: 'Glow from inside (warm core fading to shadow at the edges)', check: true },
   { k: 'echo', label: 'Echo trail behind the storyteller', range: [0, 2, 0.1], unit: '×' },
   { k: 'source', label: 'Person', opts: [['sim', 'Simulated figure (your mouse moves them)'], ['webcam', 'Webcam outline (live body tracking)']] },
   { k: 'pulse', label: 'Limb pulse while talking', opts: [['pitch', 'By pitch range (low legs, high head)'], ['syllable', 'Together, with syllables'], ['ripple', 'Ripple out through the body']] },
@@ -259,7 +265,7 @@ function frame(now) {
 
   // the seed (silence / empty stage)
   const seedPos = present ? an.chest : { x: 640, y: 470 };
-  drawSeed(ctx, set.seed, seedPos.x, seedPos.y, Math.pow(1 - vis, 0.8), t, V, rgb, pal.str(dark ? 2 : 3));
+  drawSeed(ctx, set.seed, seedPos.x, seedPos.y, Math.pow(1 - vis, 0.8), t, V, rgb, pal.warm);
 
   // the person: a soft shadow, solid core fading to nothing at the edges
   if (present && vis > 0.01) {
@@ -269,12 +275,23 @@ function frame(now) {
       if (fig === cam && k >= 1 && cam.hasMask) { c.translate(a0.chest.x, a0.chest.y); c.scale(S, S); c.translate(-a0.chest.x, -a0.chest.y); cam.drawMask(c); }
       else drawBody(c, J2, 36, S2, k, '#fff');
       c.filter = 'none'; c.setTransform(1, 0, 0, 1, 0, 0);
-      c.globalCompositeOperation = 'source-in'; c.fillStyle = col; c.fillRect(0, 0, 640, 360); c.globalCompositeOperation = 'source-over';
+      c.globalCompositeOperation = 'source-in'; c.fillStyle = c === cctx && set.innerGlow ? 'rgb(' + pal.warm + ')' : col; c.fillRect(0, 0, 640, 360); c.globalCompositeOperation = 'source-over';
     }
-    pctx.globalAlpha = P.shell * 0.45 * vis; pctx.drawImage(haloCv, 0, 0, 1280, 720);
-    pctx.globalAlpha = P.shell * 0.7 * vis; pctx.drawImage(shellCv, 0, 0, 1280, 720);
-    pctx.globalAlpha = coreA * vis; pctx.drawImage(coreCv, 0, 0, 1280, 720);
+    const sh = set.shadowAmt;
+    pctx.globalAlpha = P.shell * 0.45 * vis * sh; pctx.drawImage(haloCv, 0, 0, 1280, 720);
+    pctx.globalAlpha = P.shell * 0.7 * vis * sh; pctx.drawImage(shellCv, 0, 0, 1280, 720);
+    if (set.innerGlow) {
+      // the inside glows warm and fades out into the shadow at the edges
+      pctx.globalCompositeOperation = bg.bright ? 'source-over' : 'lighter';
+      pctx.globalAlpha = (0.35 + 0.5 * coreA) * vis; pctx.drawImage(coreCv, 0, 0, 1280, 720);
+      pctx.globalCompositeOperation = 'source-over';
+    } else { pctx.globalAlpha = coreA * vis * Math.min(1, sh * 1.3); pctx.drawImage(coreCv, 0, 0, 1280, 720); }
     pctx.globalAlpha = 1;
+  }
+  // the thinking core: always there. In silence it drifts down to where the seed forms.
+  if (present) {
+    const f = 1 - vis, cx = an.head.x + (seedPos.x - an.head.x) * f, cy = an.head.y + (seedPos.y - an.head.y) * f;
+    drawCore(pctx, set.core, cx, cy, 36 * Math.max(0.7, S2) * 1.55, t, V.e, pal, 0.55 * (0.45 + 0.55 * vis), !bg.bright);
   }
 
   // voice effects
@@ -283,13 +300,13 @@ function frame(now) {
   effT += dt * (freezeT > 0 ? 0.05 : 1);
   fctx.clearRect(0, 0, 1280, 720);
   if (present) {
-    buildEmitters(J2, 36, S2, E);
+    buildEmitters(J2, 36, S2, E, set.spikeOrigin === 'within');
     if (ampS.length !== E.length) ampS = new Array(E.length).fill(0);
     if (freezeT <= 0) for (let i = 0; i < E.length; i++) {
       const a = emitterAmp(E[i], V, set, effT, hist) * vis;
       ampS[i] += (a - ampS[i]) * Math.min(1, dt * (a > ampS[i] ? 16 : 4.5));
     }
-    drawStyle(fctx, set.style, E, ampS, V, effT, S2, an, pal, lean, bg.bright);
+    drawStyle(fctx, set.style, E, ampS, V, effT, S2, an, pal, lean, bg.bright, { flow: set.motion === 'flow' });
   }
   // swearing spikes
   if (spikes.k > 0) {

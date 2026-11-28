@@ -29,17 +29,21 @@ const SETS = {
 const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 const mixC = (a, b, f) => a.map((v, i) => Math.round(v + (b[i] - v) * f));
 const NB = 6;
+// the warmth inside every figure: constant, whatever the scene
+const WARM = [255, 158, 82], WARM_HI = [255, 214, 160];
 const cache = {};
 
 export function getPalette(key, bgKey) {
   const id = key === 'scene' ? bgKey : key;
   if (cache[id]) return cache[id];
   const c = (SETS[id] || SETS.dark).map(hex);
-  const str = i => c[i].join(',');
-  // gradient from colour i (near the body) to colour j (the tips), one entry per alpha bucket
-  const grad = (i, j) => Array.from({ length: NB }, (_, b) => mixC(c[i], c[j], b / (NB - 1)).join(','));
+  const col = i => i === 'w' ? WARM : c[i];
+  const str = i => col(i).join(',');
+  // gradient from colour i (near the body) to colour j (the tips), one entry per alpha bucket.
+  // 'w' is the constant inner warmth, the same in every palette.
+  const grad = (i, j) => Array.from({ length: NB }, (_, b) => mixC(col(i), col(j), b / (NB - 1)).join(','));
   return cache[id] = {
-    c, str, grad,
+    c, str, grad, warm: WARM.join(','), warmHi: WARM_HI.join(','),
     mix: (i, j, f) => mixC(c[i], c[j], f).join(','),
     dark: mixC(c[0], [0, 0, 0], 0.35).join(','),
     light: mixC(c[4], [235, 240, 255], 0.45).join(','),

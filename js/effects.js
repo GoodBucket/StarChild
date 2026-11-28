@@ -3,8 +3,8 @@
 // All colours come from the shared palette (palette.js).
 
 export const STYLES = [
-  ['urchin', 'Spikes · neon urchin'],
   ['puff', 'Spikes · soft puffs'],
+  ['urchin', 'Spikes · neon urchin'],
   ['crystal', 'Spikes · glass crystal'],
   ['shards', 'Spikes · painted shards'],
   ['bars', 'Spectrum bars'],
@@ -41,10 +41,10 @@ export function emitterAmp(p, V, set, t, hist) {
 
 // ctx: target; E: emitters; amps: smoothed reach per emitter; pal: palette;
 // lean: {x,y} motion of the body (spikes stream back from the direction of travel); bright: light background
-export function drawStyle(ctx, style, E, amps, V, t, S, an, pal, lean, bright) {
+export function drawStyle(ctx, style, E, amps, V, t, S, an, pal, lean, bright, opts = {}) {
   const off = (6 + 10 * V.modes.mumble) * S;
   const unit = 95 * S;
-  if (FLAV[style]) return spikes(ctx, FLAV[style], E, amps, off, unit, S, t, V, pal, lean, bright);
+  if (FLAV[style]) return spikes(ctx, FLAV[style], E, amps, off, unit, S, t, V, pal, lean, bright, opts.flow);
   if (style === 'bars') return bars(ctx, E, amps, off, unit, S, pal);
   if (style === 'wire') return wire(ctx, E, amps, off, unit, S, t, pal);
   if (style === 'rings') return rings(ctx, E, amps, off, unit, S, t, V, an, pal);
@@ -60,17 +60,17 @@ const NEED = Array.from({ length: 512 }, () => Array.from({ length: 6 }, (_, k) 
 })));
 
 const FLAV = {
-  urchin: { n: 4, len: 1.35, w: 4.2, jit: 0.35, alpha: 1, shim: 6, add: true, grads: [[1, 2], [3, 4]] },
-  puff: { n: 6, len: 1.05, w: 1.7, jit: 0.6, alpha: 0.6, shim: 3, blur: 1.4, grads: [[2, 4], [3, 4]] },
-  crystal: { n: 2, len: 1.25, w: 9, jit: 0.25, alpha: 0.7, shim: 2, facet: true, grads: [[1, 3], [2, 4]] },
-  shards: { n: 3, len: 1.6, w: 7, jit: 0.7, alpha: 0.9, shim: 1.5, ink: true, grads: [[1, 2], [2, 3], [3, 4]] },
+  urchin: { n: 4, len: 1.35, w: 4.2, jit: 0.35, alpha: 1, shim: 6, add: true, grads: [['w', 2], ['w', 4]] },
+  puff: { n: 6, len: 1.4, w: 1.9, jit: 0.6, alpha: 0.9, shim: 3, blur: 1.4, grads: [['w', 4], ['w', 3]] },
+  crystal: { n: 2, len: 1.25, w: 9, jit: 0.25, alpha: 0.7, shim: 2, facet: true, grads: [['w', 3], ['w', 4]] },
+  shards: { n: 3, len: 1.6, w: 7, jit: 0.7, alpha: 0.9, shim: 1.5, ink: true, grads: [['w', 2], ['w', 3], ['w', 4]] },
 };
 
 // One tapered blade as nested layers: layer k runs from k/SB of the way out to the tip, so layers
 // pile up towards the tip. That gives a smooth fade from clear (body) to solid (tip) with no seams.
 // side: 0 whole, 1 / -1 one half (crystal facets).
 const SB = 8;
-const target = f => 0.03 + 0.87 * Math.pow(f, 1.3);
+const target = f => 0.02 + 0.88 * Math.pow(f, 1.6);
 const LAYER_A = Array.from({ length: SB }, (_, k) => 1 - (1 - target((k + 1) / SB)) / (1 - (k ? target(k / SB) : 0)));
 const newLayers = () => Array.from({ length: SB }, () => new Path2D());
 function blade(B, x, y, dx, dy, r0, L, w, side) {
@@ -86,7 +86,13 @@ function fillLayers(ctx, B, gr, alpha) {
   B.forEach((path, k) => { ctx.fillStyle = `rgba(${gr[Math.round(k / (SB - 1) * (gr.length - 1))]},${LAYER_A[k] * alpha})`; ctx.fill(path); });
 }
 
-function spikes(ctx, F, E, amps, off, unit, S, t, V, pal, lean, bright) {
+// Flow mode: every needle is a travelling streak. It is born slowly deep inside, speeds up as it
+// nears the edge and leaves the body fast. Louder voices send them faster.
+const PH = Float32Array.from({ length: 512 * 6 }, () => Math.random());
+let lastFlowT = null;
+
+function spikes(ctx, F, E, amps, off, unit, S, t, V, pal, lean, bright, flow) {
+  const fdt = lastFlowT == null ? 0 : Math.min(0.1, Math.max(0, t - lastFlowT)); lastFlowT = t;
   const G = F.grads.map(() => newLayers());
   const dark = F.facet ? newLayers() : null, spine = F.facet ? newBuckets() : null, ink = F.ink ? newLayers() : null;
   const lm = Math.hypot(lean.x, lean.y), wh = V.modes.whisper;
@@ -104,13 +110,24 @@ function spikes(ctx, F, E, amps, off, unit, S, t, V, pal, lean, bright) {
       dx += lean.x * 0.8; dy += lean.y * 0.8; const dl = Math.hypot(dx, dy) || 1; dx /= dl; dy /= dl;
       const L = unit * (a / (1 + 0.6 * a)) * 1.3 * F.len * nd.lf * vis * stretch * (0.9 + 0.1 * noise(t * F.shim, i * 3 + k));
       if (L < 2) continue;
-      const w = F.w * nd.w * S * (0.6 + 0.4 * Math.min(1, a));
-      if (F.ink && nd.ink) { blade(ink, p.x, p.y, dx, dy, off, L * 1.15, w * 0.8, 0); continue; }
+      let w = F.w * nd.w * S * (0.6 + 0.4 * Math.min(1, a));
+      // from within: the spike starts at the emitter inside the body and runs out through the edge
+      const depth = p.depth || 0;
+      let r0 = depth ? 0 : off, len = L + (depth ? depth + off : 0);
+      if (flow) {
+        const pi = (i % 512) * 6 + k;
+        PH[pi] = (PH[pi] + fdt * (0.25 + 1.1 * a)) % 1;
+        const ph = PH[pi], u = Math.pow(ph, 2.2) * 1.1, streak = len * (0.3 + 0.45 * u);
+        const s1 = len * u; r0 = Math.max(0, s1 - streak); len = s1 - r0;
+        w *= sm(0, 0.12, ph) * (1 - sm(0.8, 1, ph));
+        if (len < 2 || w < 0.2) continue;
+      }
+      if (F.ink && nd.ink) { blade(ink, p.x, p.y, dx, dy, r0, len * 1.15, w * 0.8, 0); continue; }
       const g = G[nd.g % G.length];
       if (F.facet) {
-        blade(g, p.x, p.y, dx, dy, off, L, w, 1); blade(dark, p.x, p.y, dx, dy, off, L, w, -1);
-        for (let b = 0; b < NB; b++) { spine[b].moveTo(p.x + dx * (off + L * b / NB), p.y + dy * (off + L * b / NB)); spine[b].lineTo(p.x + dx * (off + L * (b + 1) / NB), p.y + dy * (off + L * (b + 1) / NB)); }
-      } else blade(g, p.x, p.y, dx, dy, off, L, w, 0);
+        blade(g, p.x, p.y, dx, dy, r0, len, w, 1); blade(dark, p.x, p.y, dx, dy, r0, len, w, -1);
+        for (let b = 0; b < NB; b++) { spine[b].moveTo(p.x + dx * (r0 + len * b / NB), p.y + dy * (r0 + len * b / NB)); spine[b].lineTo(p.x + dx * (r0 + len * (b + 1) / NB), p.y + dy * (r0 + len * (b + 1) / NB)); }
+      } else blade(g, p.x, p.y, dx, dy, r0, len, w, 0);
     }
   }
   ctx.globalCompositeOperation = F.add && !bright ? 'lighter' : 'source-over';
@@ -130,7 +147,7 @@ function bars(ctx, E, amps, off, unit, S, pal) {
     const p = E[i], L = amps[i] * unit; if (L < 2) continue;
     const n = Math.max(1, Math.floor(L / step));
     for (let k = 0; k < n; k++) {
-      const d0 = off + k * step, d1 = d0 + dash, b = B[bk((k + 0.5) / Math.max(n, 6))];
+      const d0 = off + (p.depth || 0) + k * step, d1 = d0 + dash, b = B[bk((k + 0.5) / Math.max(n, 6))];
       b.moveTo(p.x + p.nx * d0, p.y + p.ny * d0); b.lineTo(p.x + p.nx * d1, p.y + p.ny * d1);
     }
   }
@@ -144,7 +161,7 @@ function wire(ctx, E, amps, off, unit, S, t, pal) {
   for (let i = 0; i < E.length; i++) {
     const p = E[i], L = amps[i] * unit * 0.9, row = [];
     for (let k = 0; k <= K; k++) {
-      const f = k / K, d = off + f * L * (0.7 + 0.3 * noise(t * 2 + k, i * 0.7));
+      const f = k / K, d = off + (p.depth || 0) + f * L * (0.7 + 0.3 * noise(t * 2 + k, i * 0.7));
       row.push([p.x + p.nx * d, p.y + p.ny * d]);
     }
     P.push(row);
@@ -267,6 +284,46 @@ export function drawSeed(ctx, kind, x, y, alpha, t, V, rgb, accent = rgb) {
       ctx.fillStyle = `rgba(${rgb},${alpha * (0.35 + 0.5 * (1 - p.r))})`;
       ctx.beginPath(); ctx.arc(px, py, sz * 1.6, 0, 7); ctx.fill();
     }
+  }
+  ctx.restore();
+}
+
+// ---------- the thinking core ----------
+// Always present inside the head, because the mind is always there. It has its own slow motion
+// and no single centre. In silence it drifts down and becomes the seed.
+export const CORES = [['cloud', 'Churning cloud'], ['thoughts', 'Drifting thoughts'], ['glow', 'Swelling glow'], ['none', 'None']];
+const THOUGHTS = Array.from({ length: 42 }, (_, i) => ({ a: 0.08 + Math.random() * 0.3, b: 0.07 + Math.random() * 0.28, p: Math.random() * 6.28, q: Math.random() * 6.28, s: 0.8 + Math.random() * 2.2, tw: 0.3 + Math.random() * 0.8, out: Math.random() }));
+
+export function drawCore(ctx, kind, x, y, R, t, e, pal, alpha, additive) {
+  if (kind === 'none' || alpha <= 0.01) return;
+  ctx.save(); ctx.translate(x, y); ctx.globalCompositeOperation = additive ? 'lighter' : 'source-over';
+  const blob = (bx, by, r, col, a) => {
+    const g = ctx.createRadialGradient(bx, by, 0, bx, by, r);
+    g.addColorStop(0, `rgba(${col},${a})`); g.addColorStop(0.5, `rgba(${col},${a * 0.45})`); g.addColorStop(1, `rgba(${col},0)`);
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(bx, by, r, 0, 7); ctx.fill();
+  };
+  const A = alpha * (0.55 + 0.45 * Math.min(1, e * 1.5));
+  if (kind === 'cloud') {
+    // several soft masses folding over each other, slowly, never settling on one middle
+    for (let j = 0; j < 6; j++) {
+      const ang = t * 0.17 * (j % 2 ? 1 : -1) + j * 1.05 + 0.7 * Math.sin(t * 0.23 + j);
+      const rr = R * 0.38 * (0.55 + 0.45 * Math.sin(t * 0.31 + j * 2.1));
+      const r = R * (0.62 + 0.16 * Math.sin(t * 0.4 + j * 1.3) + 0.2 * e);
+      blob(Math.cos(ang) * rr, Math.sin(ang) * rr * 1.15, r, j % 2 ? pal.warm : pal.warmHi, A * 0.24);
+    }
+  } else if (kind === 'thoughts') {
+    blob(0, 0, R * 1.05, pal.warm, A * 0.16);
+    for (const d of THOUGHTS) {
+      // each thought wanders on its own slow path; when the voice rises some drift outward
+      let px = (Math.sin(t * d.a + d.p) * 0.6 + Math.sin(t * d.b * 0.7 + d.q * 2) * 0.4) * R * 0.75, py = (Math.sin(t * d.b + d.q) * 0.6 + Math.sin(t * d.a * 0.8 + d.p * 2) * 0.4) * R * 0.85;
+      const push = 1 + e * 0.9 * d.out; px *= push; py *= push;
+      const tw = 0.5 + 0.5 * Math.sin(t * d.tw + d.p * 3);
+      blob(px, py, d.s * 2.6, pal.warmHi, A * (0.2 + 0.45 * tw));
+    }
+  } else {
+    const wx = Math.sin(t * 0.21) * R * 0.12, wy = Math.cos(t * 0.17) * R * 0.14;
+    const r = R * (0.95 + 0.12 * Math.sin(t * 0.5) + 0.35 * e);
+    blob(wx, wy, r, pal.warm, A * 0.42); blob(-wx * 0.6, -wy * 0.6, r * 0.55, pal.warmHi, A * 0.3);
   }
   ctx.restore();
 }
